@@ -1,0 +1,668 @@
+import { cardClass } from '../../../../components/ui/card'
+import { Table } from '../../../../components/ui/table'
+import { Checkbox } from '../../../../components/ui/checkbox'
+import { alertVariants } from '../../../../components/ui/alert'
+import { badgeVariants } from '../../../../components/ui/badge'
+import { Select as ShadcnSelect } from '../../../../components/ui/select'
+import { Input as ShadcnInput } from '../../../../components/ui/input'
+import { NumberInput } from '../../../../components/ui/number-input'
+import { buttonVariants } from '../../../../components/ui/button'
+import { useRef, useState, type FormEvent } from 'react'
+import { createFileRoute, getRouteApi, redirect, useRouter } from '@tanstack/react-router'
+import {
+  changeWorkspaceMemberRole,
+  loadWorkspaceMembers,
+  removeWorkspaceMember,
+} from '../../../../server/workspace-members'
+import { loadWorkspaceListViews, resolveDefaultListView } from '../../../../server/list-views'
+import type { ListViewsContext, WorkspaceMember } from '../../../../server/private-ui-types'
+import { ListViewSwitcher } from '../../../../components/ListViewSwitcher'
+import { FilterPanel } from '../../../../components/FilterPanel'
+import { FilterCondition, FilterAddCondition, FilterActions } from '../../../../components/FilterCondition'
+
+type Locale = 'en' | 'es'
+
+const LABELS: Record<Locale, Record<string, string>> = {
+  en: {
+    title: 'Members',
+    subtitle: 'People with access to this workspace.',
+    signedOut: 'You are signed out.',
+    home: 'Go home',
+    denied: 'Members are not available.',
+    deniedBody: 'You do not have permission to view members of this workspace.',
+    roleHelp:
+      'Owners and admins have full workspace access. Other members receive access from assigned roles. Only the owner can transfer ownership.',
+    search: 'Search members',
+    searchPlaceholder: 'Email or role',
+    roleFilter: 'Role',
+    allRoles: 'All roles',
+    owner: 'Owner',
+    admin: 'Admin',
+    member: 'Member',
+    viewer: 'Viewer',
+    email: 'Email',
+    role: 'Role',
+    joined: 'Joined',
+    actions: 'Actions',
+    countOne: '1 member',
+    countOther: '{count} members',
+    none: 'No members match these filters.',
+    clearFilters: 'Clear filters',
+    previous: 'Previous',
+    next: 'Next',
+    workspaceRoles: 'Workspace roles',
+    assignmentNone: 'No roles assigned.',
+    adminStatus: 'Admin status',
+    adminChangeConsequence:
+      "Admins have full workspace access. Demotion removes that access but preserves assigned roles.",
+    adminChangeConfirm: "I understand this changes the member's admin status.",
+    changeRole: 'Change role',
+    remove: 'Remove',
+    transfer: 'Transfer ownership',
+    removeConfirm: 'Remove this member?',
+    removeConsequence:
+      'This removes their workspace access, revokes their workspace tokens, and stops sharing workspace resources with them.',
+    memberId: 'Member ID', increase: 'Increase', decrease: 'Decrease',
+    blindConsequence:
+      'Eligible members may be removed, losing workspace access and tokens. Owners and protected admins cannot be removed.',
+    processed: 'The request was processed.',
+    lastOwner: 'The final owner cannot be changed.',
+    notFound: 'The requested member was not found.',
+    invalidAction: 'The requested member action is invalid.',
+    notificationFailed: 'The change was saved, but a notification could not be sent.',
+    pendingOutgoing: 'Review pending ownership transfer',
+    pendingIncoming: 'Review ownership transfer',
+    transferConsequence:
+      'Ownership changes only when the selected member accepts. You then become an admin.',
+  },
+  es: {
+    title: 'Miembros',
+    subtitle: 'Personas con acceso a este espacio de trabajo.',
+    signedOut: 'Has cerrado sesión.',
+    home: 'Ir al inicio',
+    denied: 'Los miembros no están disponibles.',
+    deniedBody: 'No tienes permiso para ver los miembros de este espacio de trabajo.',
+    roleHelp:
+      'Los propietarios y administradores tienen acceso completo. Otros miembros reciben acceso de los roles asignados. Solo el propietario puede transferir la propiedad.',
+    search: 'Buscar miembros',
+    searchPlaceholder: 'Correo o rol',
+    roleFilter: 'Rol',
+    allRoles: 'Todos los roles',
+    owner: 'Propietario',
+    admin: 'Administrador',
+    member: 'Miembro',
+    viewer: 'Lector',
+    email: 'Correo',
+    role: 'Rol',
+    joined: 'Ingreso',
+    actions: 'Acciones',
+    countOne: '1 miembro',
+    countOther: '{count} miembros',
+    none: 'Ningún miembro coincide con estos filtros.',
+    clearFilters: 'Borrar filtros',
+    previous: 'Anterior',
+    next: 'Siguiente',
+    workspaceRoles: 'Roles del espacio de trabajo',
+    assignmentNone: 'Sin roles asignados.',
+    adminStatus: 'Estado de administrador',
+    adminChangeConsequence:
+      'Los administradores tienen acceso completo. Quitar el rol elimina ese acceso pero conserva los roles asignados.',
+    adminChangeConfirm: 'Entiendo que esto cambia el estado de administrador del miembro.',
+    changeRole: 'Cambiar rol',
+    remove: 'Eliminar',
+    transfer: 'Transferir propiedad',
+    removeConfirm: '¿Eliminar este miembro?',
+    removeConsequence:
+      'Esto quita su acceso al espacio de trabajo, revoca sus tokens y deja de compartir recursos con esa persona.',
+    memberId: 'ID de miembro', increase: 'Aumentar', decrease: 'Reducir',
+    blindConsequence:
+      'Los miembros elegibles pueden eliminarse y perder acceso y tokens. Los propietarios y administradores protegidos no pueden eliminarse.',
+    processed: 'La solicitud se procesó.',
+    lastOwner: 'El propietario final no puede cambiarse.',
+    notFound: 'No se encontró al miembro solicitado.',
+    invalidAction: 'La acción solicitada no es válida.',
+    notificationFailed: 'El cambio se guardó, pero no se pudo enviar una notificación.',
+    pendingOutgoing: 'Revisar la transferencia de propiedad pendiente',
+    pendingIncoming: 'Revisar la transferencia de propiedad',
+    transferConsequence:
+      'La propiedad cambia solo cuando el miembro seleccionado acepta. Luego serás administrador.',
+  },
+}
+
+type MembersSearch = {
+  q?: string
+  email?: string
+  role?: string
+  sort?: string
+  page?: number
+  limit?: number
+  native?: string
+}
+
+const rootApi = getRouteApi('__root__')
+
+export const Route = createFileRoute('/workspaces/$workspaceId/settings/members')({
+  // Keep server-only dependencies out of the client bundle.
+  server: { handlers: { POST: async ({ request, params }) => (await import('../../../../server/workspace-members-form')).handleWorkspaceMembersForm(request, Number(params.workspaceId)) } },
+  validateSearch: (search: Record<string, unknown>): MembersSearch => {
+    const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+    const pageRaw = Number(search.page)
+    const limitRaw = Number(search.limit)
+    return {
+      q: text(search.q),
+      email: text(search.email),
+      role: text(search.role),
+      sort: text(search.sort),
+      page: Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : undefined,
+      limit: Number.isInteger(limitRaw) && limitRaw > 0 && limitRaw <= 100 ? limitRaw : undefined,
+      native: search.native === 'processed' || search.native === 'warning' ? search.native : undefined,
+    }
+  },
+  loaderDeps: ({ search }: { search: MembersSearch }) => search,
+  loader: async ({ params, deps, location }: { params: { workspaceId: string }; deps: MembersSearch; location: { searchStr: string } }) => {
+    const workspaceId = Number(params.workspaceId)
+    const page = await loadWorkspaceMembers({ data: { workspaceId, ...deps } })
+    const saved = page.status === 'ok' && !page.members.blind
+      ? await loadWorkspaceListViews({ data: { workspaceId, list: 'members' } })
+      : null
+    const resolved = resolveDefaultListView(saved, location.searchStr)
+    if (resolved.redirectQuery) throw redirect({ href: `/workspaces/${workspaceId}/settings/members?${resolved.redirectQuery}` })
+    return { page, saved: resolved.result }
+  },
+  component: WorkspaceMembersPage,
+})
+
+function sortHref(path: string, search: MembersSearch, key: string): string {
+  const params = new URLSearchParams()
+  if (search.q) params.set('q', search.q)
+  if (search.email) params.set('email', search.email)
+  if (search.role) params.set('role', search.role)
+  const current = search.sort ?? 'email'
+  params.set('sort', current === key ? `-${key}` : key)
+  if (search.limit) params.set('limit', String(search.limit))
+  return `${path}?${params.toString()}`
+}
+
+function pageHref(path: string, search: MembersSearch, page: number): string {
+  const params = new URLSearchParams()
+  if (search.q) params.set('q', search.q)
+  if (search.email) params.set('email', search.email)
+  if (search.role) params.set('role', search.role)
+  if (search.sort) params.set('sort', search.sort)
+  params.set('page', String(page))
+  if (search.limit) params.set('limit', String(search.limit))
+  return `${path}?${params.toString()}`
+}
+
+function WorkspaceMembersPage() {
+  const search: MembersSearch = Route.useSearch()
+  const { page: data, saved } = Route.useLoaderData()
+  const router = useRouter()
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [filterFields, setFilterFields] = useState<Array<'email' | 'role'>>([])
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionWarning, setActionWarning] = useState(search.native === 'warning')
+  const [blindProcessed, setBlindProcessed] = useState(false)
+  const [columnPrefs, setColumnPrefs] = useState<Pick<ListViewsContext, 'visible' | 'order'> | null>(
+    saved?.status === 'ok' ? saved.views : null,
+  )
+  const errorRef = useRef<HTMLDivElement>(null)
+  const rootData = rootApi.useLoaderData()
+  const locale: Locale = rootData?.shell?.user?.locale === 'es' ? 'es' : 'en'
+  const labels = LABELS[locale]
+
+  if (data.status === 'signed-out') {
+    return (
+      <main>
+        <h1 className="text-2xl font-bold">{labels.signedOut}</h1>
+        <p className="mt-2">
+          <a className="underline underline-offset-4" href="/">
+            {labels.home}
+          </a>
+        </p>
+      </main>
+    )
+  }
+  if (data.status === 'denied' || data.status !== 'ok') {
+    return (
+      <main role="alert">
+        <h1 className="text-2xl font-bold">{labels.denied}</h1>
+        <p className="mt-2">{labels.deniedBody}</p>
+      </main>
+    )
+  }
+
+  const members = data.members
+  const csrfToken = data.csrf ?? ''
+  const workspaceId = members.workspaceId
+  const base = `/workspaces/${workspaceId}`
+  const pagePath = `${base}/settings/members`
+  const page = members.page
+  const limit = members.limit
+  const pageCount = limit > 0 ? Math.max(1, Math.ceil(members.total / limit)) : 1
+  const columns = [
+    { key: 'id', label: labels.memberId },
+    { key: 'email', label: labels.email },
+    { key: 'role', label: labels.role },
+    { key: 'created_at', label: labels.joined },
+  ].filter((column) => columnPrefs?.visible?.[column.key] ?? column.key !== 'id')
+    .sort((a, b) => {
+      const order = columnPrefs?.order ?? []
+      const ai = order.indexOf(a.key)
+      const bi = order.indexOf(b.key)
+      return (ai < 0 ? order.length : ai) - (bi < 0 ? order.length : bi)
+    })
+
+  const problemText = (problem: { code?: string; detail?: string } | null) => {
+    switch (problem?.code) {
+      case 'last-owner':
+        return labels.lastOwner
+      case 'member-not-found':
+        return labels.notFound
+      case 'member-invalid':
+      case 'member-role-invalid':
+        return labels.invalidAction
+      case 'members-denied':
+        return labels.deniedBody
+      default:
+        return problem?.detail ?? labels.invalidAction
+    }
+  }
+
+  const showError = (message: string) => {
+    setActionError(message)
+    setActionWarning(false)
+    requestAnimationFrame(() => errorRef.current?.focus())
+  }
+
+  async function onRoleSubmit(event: FormEvent<HTMLFormElement>, member: WorkspaceMember) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const role = String(form.get('role') ?? 'member')
+    try {
+      const result = await changeWorkspaceMemberRole({
+        data: {
+          workspaceId,
+          body: { memberId: member.id, role: role as 'admin' | 'member', confirm: form.get('confirm_role') === 'yes' },
+          csrf: csrfToken,
+        },
+      })
+      if (result.status === 401) {
+        window.location.href = `/login?return_to=${encodeURIComponent(pagePath)}`
+        return
+      }
+      if (result.problem) {
+        showError(problemText(result.problem))
+        return
+      }
+      setActionError(null)
+      setActionWarning(Boolean(result.result?.notificationWarning))
+      await router.invalidate()
+    } catch {
+      showError(labels.invalidAction)
+    }
+  }
+
+  async function onRemoveSubmit(event: FormEvent<HTMLFormElement>, memberId: number, blind: boolean) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    try {
+      const result = await removeWorkspaceMember({
+        data: {
+          workspaceId,
+          body: { memberId, confirm: form.get('confirm_remove') === 'yes' },
+          csrf: csrfToken,
+        },
+      })
+      if (result.status === 401) {
+        window.location.href = `/login?return_to=${encodeURIComponent(pagePath)}`
+        return
+      }
+      if (result.problem) {
+        showError(problemText(result.problem))
+        return
+      }
+      if (result.result?.removedSelf && !blind) {
+        window.location.href = '/?membership=left'
+        return
+      }
+      setActionError(null)
+      setActionWarning(Boolean(result.result?.notificationWarning))
+      if (blind) setBlindProcessed(true)
+      await router.invalidate()
+    } catch {
+      showError(labels.invalidAction)
+    }
+  }
+
+  const roleLabel = (role: string) =>
+    role === 'owner'
+      ? labels.owner
+      : role === 'admin'
+        ? labels.admin
+        : role === 'viewer'
+          ? labels.viewer
+          : labels.member
+
+  if (members.blind) {
+    return (
+      <div className="flex flex-col gap-8">
+        <header>
+          <h1 className="text-2xl font-bold">{labels.title}</h1>
+          <p className="mt-1 text-sm opacity-80">{labels.subtitle}</p>
+        </header>
+        {blindProcessed || search.native ? (
+          <p role="status" className={alertVariants({ variant: 'success' })}>
+            <span>{labels.processed}</span>
+          </p>
+        ) : null}
+        {actionError ? (
+          <div ref={errorRef} tabIndex={-1} role="alert" className={alertVariants({ variant: 'destructive', className: 'outline-none' })}>
+            <span>{actionError}</span>
+          </div>
+        ) : null}
+        <section aria-labelledby="blind-remove-title" className={cardClass}>
+          <div className="flex flex-col gap-2 p-6 sm:p-8">
+            <h2 id="blind-remove-title" className="text-lg font-semibold">
+              {labels.remove}
+            </h2>
+            <form
+              method="post"
+              onSubmit={(event) => {
+                const value = Number(new FormData(event.currentTarget).get('member_id'))
+                void onRemoveSubmit(event, value, true)
+              }}
+            >
+              <input type="hidden" name="csrf" value={csrfToken} />
+              <input type="hidden" name="action" value="remove" />
+              <input type="hidden" name="blind" value="1" />
+              <label htmlFor="blind-member-id" className="block font-medium">
+                {labels.memberId}
+              </label>
+              <NumberInput
+                id="blind-member-id"
+                name="member_id"
+                min={1}
+                required
+                incrementLabel={labels.increase}
+                decrementLabel={labels.decrease}
+                className="mt-1 min-h-11 w-full max-w-md"
+              />
+              <p className="mt-2 text-sm opacity-80">{labels.blindConsequence}</p>
+              <label className="mt-4 flex min-h-11 items-center gap-2">
+                <Checkbox name="confirm_remove" value="yes" required />
+                <span>{labels.removeConfirm}</span>
+              </label>
+              <button type="submit" className={buttonVariants({ variant: 'destructive', className: 'mt-4 min-h-11 w-full sm:w-auto' })}>
+                {labels.remove}
+              </button>
+            </form>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-8">
+      <header>
+        <h1 className="text-2xl font-bold">{labels.title}</h1>
+        <p className="mt-1 text-sm opacity-80">{labels.subtitle}</p>
+      </header>
+      <p className="text-sm opacity-80">{labels.roleHelp}</p>
+      {members.canTransfer ? <p className="text-sm opacity-80">{labels.transferConsequence}</p> : null}
+      {members.pendingOwnership === 'outgoing' ? (
+        <p role="status" className="text-sm">
+          {labels.pendingOutgoing}
+        </p>
+      ) : null}
+      {members.pendingOwnership === 'incoming' ? (
+        <p role="status" className="text-sm">
+          {labels.pendingIncoming}
+        </p>
+      ) : null}
+
+      {search.native === 'processed' ? <p role="status" className={alertVariants({ variant: 'success' })}><span>{labels.processed}</span></p> : null}
+      {actionWarning ? (
+        <p role="status" className={alertVariants({ variant: 'warning' })}>
+          <span>{labels.notificationFailed}</span>
+        </p>
+      ) : null}
+      {actionError ? (
+        <div ref={errorRef} tabIndex={-1} role="alert" className={alertVariants({ variant: 'destructive', className: 'outline-none' })}>
+          <span>{actionError}</span>
+        </div>
+      ) : null}
+
+      <p role="status" className="text-sm">
+        {members.total === 1 ? labels.countOne : labels.countOther.replace('{count}', String(members.total))}
+      </p>
+
+      {search.email || search.role ? (
+        <ul className="flex flex-wrap gap-2" aria-label={locale === 'es' ? 'Filtros' : 'Filters'}>
+          {(['email', 'role'] as const).filter((field) => search[field]).map((field) => {
+            const query = new URLSearchParams()
+            for (const key of ['q', 'email', 'role', 'sort', 'limit'] as const) {
+              if (key !== field && search[key] !== undefined) query.set(key, String(search[key]))
+            }
+            if (!query.toString()) query.set('all', '1')
+            return <li key={field}><span className={badgeVariants({ variant: 'outline', className: 'gap-2 py-3' })}>{field === 'email' ? labels.email : labels.role}: {search[field]} <a href={`${pagePath}?${query}`} aria-label={`${locale === 'es' ? 'Quitar' : 'Remove'}: ${field}`}>×</a></span></li>
+          })}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap items-end gap-3">
+        <form method="get" action={pagePath}>
+          <label htmlFor="member-search" className="block font-medium">{labels.search}</label>
+          <ShadcnInput id="member-search" name="q" type="search" defaultValue={search.q ?? ''} placeholder={labels.searchPlaceholder} className="mt-1 min-h-11" />
+          {(['email', 'role', 'sort', 'limit'] as const).map((field) => search[field] !== undefined ? <input key={field} type="hidden" name={field} value={String(search[field])} /> : null)}
+          <input type="hidden" name="all" value="1" />
+          <button type="submit" className={buttonVariants({ variant: 'outline', className: 'mt-2 min-h-11' })}>{labels.search}</button>
+        </form>
+        <FilterPanel count={Number(Boolean(search.email)) + Number(Boolean(search.role))} labels={{ filters: locale === 'es' ? 'Filtros' : 'Filters' }} open={filterOpen} onOpenChange={(open) => {
+          if (open) setFilterFields((['email', 'role'] as const).filter((field) => Boolean(search[field])))
+          setFilterOpen(open)
+        }}>
+          <form key={String(filterOpen)} method="get" action={pagePath} className="flex flex-col gap-3 p-4">
+            {(['q', 'sort', 'limit'] as const).map((field) => search[field] !== undefined ? <input key={field} type="hidden" name={field} value={String(search[field])} /> : null)}
+            <input type="hidden" name="all" value="1" />
+            {filterFields.map((field, index) => (
+              <FilterCondition key={field} field={
+                <label htmlFor={`member-filter-field-${index}`} className="flex flex-col gap-1">{locale === 'es' ? 'Campo' : 'Field'}
+                  <ShadcnSelect
+                    id={`member-filter-field-${index}`}
+                    className="min-h-11"
+                    value={field}
+                    onValueChange={(next) => {
+                      const selected = (['email', 'role'] as const).find((item) => item === next)
+                      if (selected) setFilterFields(filterFields.map((item, i) => i === index ? selected : item))
+                    }}
+                    items={(['email', 'role'] as const).map((item) => ({ value: item, label: item === 'email' ? labels.email : labels.role, disabled: item !== field && filterFields.includes(item) }))}
+                  />
+                </label>
+                } operator={<span className="min-h-11 content-center">{field === 'email' ? (locale === 'es' ? 'contiene' : 'contains') : (locale === 'es' ? 'es' : 'is')}</span>} value={
+                <label className="flex flex-col gap-1">{locale === 'es' ? 'Valor' : 'Value'}
+                  {field === 'email' ? <ShadcnInput name="email" defaultValue={search.email ?? ''} /> : <ShadcnSelect name="role" defaultValue={search.role ?? ''} items={[{ value: '', label: labels.allRoles }, { value: 'owner', label: labels.owner }, { value: 'admin', label: labels.admin }, { value: 'member', label: labels.member }, ...(search.role && !['owner', 'admin', 'member'].includes(search.role) ? [{ value: search.role, label: search.role === 'viewer' ? labels.viewer : search.role }] : [])]} />}
+                </label>
+                } onRemove={() => setFilterFields(filterFields.filter((item) => item !== field))} removeLabel={`${locale === 'es' ? 'Quitar' : 'Remove'}: ${field === 'email' ? labels.email : labels.role}`} />
+            ))}
+            {filterFields.length < 2 ? <FilterAddCondition label={locale === 'es' ? 'Agregar condición' : 'Add condition'} onClick={() => {
+              const next = (['email', 'role'] as const).find((field) => !filterFields.includes(field))
+              if (next) setFilterFields([...filterFields, next])
+            }} /> : null}
+            <FilterActions cancelLabel={locale === 'es' ? 'Cancelar' : 'Cancel'} applyLabel={locale === 'es' ? 'Aplicar' : 'Apply'} onCancel={() => setFilterOpen(false)} />
+          </form>
+        </FilterPanel>
+        <ListViewSwitcher
+          workspaceId={workspaceId}
+          listKey="members"
+          csrf={data.csrf}
+          initialViews={saved?.status === 'ok' ? saved.views : null}
+          columnLabels={{ id: labels.memberId, email: labels.email, role: labels.role, created_at: labels.joined }}
+          currentQuery={new URLSearchParams(
+            Object.entries({ email: search.email, role: search.role, sort: search.sort })
+              .filter((entry): entry is [string, string] => Boolean(entry[1])),
+          ).toString()}
+          currentQ={search.q}
+          locale={locale}
+          onColumns={setColumnPrefs}
+          onApplied={(query) => {
+            window.location.href = `${pagePath}?${query || 'all=1'}`
+          }}
+        />
+        {search.q || search.role || search.email ? <a className="underline min-h-11 content-center" href={`${pagePath}?${new URLSearchParams(Object.entries({ sort: search.sort, limit: search.limit, all: '1' }).filter((entry) => entry[1] !== undefined).map(([key, value]) => [key, String(value)]))}`}>{labels.clearFilters}</a> : null}
+      </div>
+
+      {members.members.length === 0 ? (
+        <p role="status" className="text-sm opacity-80">
+          {labels.none}
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-sm">
+          <Table>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column.key}>
+                    {column.key === 'id' ? column.label : (
+                      <a href={sortHref(pagePath, search, column.key)} aria-label={`${column.label} sort`}>
+                        {column.label}
+                      </a>
+                    )}
+                  </th>
+                ))}
+                <th>{labels.actions}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.members.map((member) => {
+                const isSelf = member.userId === members.currentUserId
+                const showRoles =
+                  members.canAssignWorkspaceRoles &&
+                  (members.currentRole === 'owner' || members.currentRole === 'admin' || !isSelf)
+                const showRoleForm =
+                  members.canDelete && members.canTransfer && member.role !== 'owner' && !isSelf
+                const showRemoveForm =
+                  members.canDelete && !isSelf && (member.role !== 'admin' || members.canTransfer)
+                return (
+                  <tr key={member.id}>
+                    {columns.map((column) => (
+                      <td key={column.key}>
+                        {column.key === 'id' ? member.id
+                          : column.key === 'email' ? member.email
+                            : column.key === 'role' ? roleLabel(member.role)
+                              : member.createdAt.slice(0, 10)}
+                      </td>
+                    ))}
+                    <td>
+                      <div className="flex flex-col gap-4">
+                        {showRoles ? (
+                          <p className="text-sm">
+                            {labels.workspaceRoles}:{' '}
+                            {member.workspaceRoles.length === 0 ? (
+                              labels.assignmentNone
+                            ) : (
+                              <span className="flex flex-wrap gap-1">
+                                {member.workspaceRoles.map((name) => (
+                                  <span key={name} className={badgeVariants({ variant: 'secondary' })}>
+                                    {name}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </p>
+                        ) : null}
+                        {showRoleForm ? (
+                          <form method="post" onSubmit={(event) => void onRoleSubmit(event, member)}
+                            data-webmcp-tool="member-role-update-v1"
+                            data-webmcp-id={member.shortId}>
+                            <input type="hidden" name="csrf" value={csrfToken} />
+                            <input type="hidden" name="action" value="role" />
+                            <input type="hidden" name="member_id" value={member.id} />
+                            <label htmlFor={`role-${member.id}`} className="block text-sm font-medium">
+                              {labels.adminStatus}
+                            </label>
+                            {/* Native select required by the member-role-update-v1 WebMCP form contract. */}
+                            <select id={`role-${member.id}`} name="role" defaultValue={member.role === 'admin' ? 'admin' : 'member'} className="mt-1 min-h-11 w-full rounded-sm border border-input bg-surface px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50">
+                              <option value="admin">{labels.admin}</option>
+                              <option value="member">{labels.member}</option>
+                            </select>
+                            <fieldset className="mt-3">
+                              <legend className="text-sm">{labels.adminChangeConsequence}</legend>
+                              <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+                                <Checkbox name="confirm_role" value="yes" required />
+                                <span>{labels.adminChangeConfirm}</span>
+                              </label>
+                              <button type="submit" data-webmcp-control="" className={buttonVariants({ variant: 'default', className: 'mt-2 min-h-11 w-full sm:w-auto' })}>
+                                {labels.changeRole}
+                              </button>
+                            </fieldset>
+                          </form>
+                        ) : null}
+                        {showRemoveForm ? (
+                          <form method="post" onSubmit={(event) => void onRemoveSubmit(event, member.id, false)}
+                            data-webmcp-tool="member-remove-v1"
+                            data-webmcp-id={member.shortId}>
+                            <input type="hidden" name="csrf" value={csrfToken} />
+                            <input type="hidden" name="action" value="remove" />
+                            <input type="hidden" name="member_id" value={member.id} />
+                            <p id={`remove-consequence-${member.id}`} className="text-sm opacity-80">
+                              {labels.removeConsequence}
+                            </p>
+                            <label
+                              htmlFor={`confirm-remove-${member.id}`}
+                              className="mt-2 flex min-h-11 items-center gap-2 text-sm"
+                            >
+                              <Checkbox
+                                id={`confirm-remove-${member.id}`}
+                                name="confirm_remove"
+                                value="yes"
+                                required
+                                aria-describedby={`remove-consequence-${member.id}`}
+                              />
+                              <span>{labels.removeConfirm}</span>
+                            </label>
+                            <button type="submit" data-webmcp-control="" className={buttonVariants({ variant: 'destructive', className: 'mt-2 min-h-11 w-full sm:w-auto' })}>
+                              {labels.remove}
+                            </button>
+                          </form>
+                        ) : null}
+                        {members.canTransfer && member.role !== 'owner' && !isSelf ? (
+                          <a
+                            href={`${base}/settings/ownership?memberId=${member.id}`}
+                            className={buttonVariants({ variant: 'outline', className: 'min-h-11 w-full sm:w-auto' })}
+                            data-webmcp-tool="ownership-transfer-v1"
+                            data-webmcp-id={member.shortId}
+                          >
+                            {labels.transfer}
+                          </a>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        </div>
+      )}
+
+      {pageCount > 1 ? (
+        <nav aria-label={labels.title} className="flex flex-wrap items-center gap-4">
+          {page > 1 ? (
+            <a className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} href={pageHref(pagePath, search, page - 1)}>
+              {labels.previous}
+            </a>
+          ) : null}
+          <span className="text-sm">
+            {page} / {pageCount}
+          </span>
+          {page < pageCount ? (
+            <a className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} href={pageHref(pagePath, search, page + 1)}>
+              {labels.next}
+            </a>
+          ) : null}
+        </nav>
+      ) : null}
+    </div>
+  )
+}

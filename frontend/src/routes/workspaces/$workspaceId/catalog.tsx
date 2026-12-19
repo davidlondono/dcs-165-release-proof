@@ -1,0 +1,998 @@
+
+import { FilterPanel } from '../../../components/FilterPanel'
+import { FilterActions, FilterCondition } from '../../../components/FilterCondition'
+import { Combobox } from '../../../components/ui/combobox'
+import { Select } from '../../../components/ui/select'
+import { NumberInput } from '../../../components/ui/number-input'
+import { Collapsible } from '../../../components/ui/collapsible'
+import { Dialog } from '../../../components/ui/dialog'
+import { Table } from '../../../components/ui/table'
+import { Button, buttonVariants } from '../../../components/ui/button'
+import { Input } from '../../../components/ui/input'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { createFileRoute, getRouteApi, redirect, useRouter } from '@tanstack/react-router'
+import {
+  addWorkspaceCatalogPrice,
+  archiveWorkspaceCatalogEntry,
+  createWorkspaceCatalogEntry,
+  deleteWorkspaceCatalogEntry,
+  deleteWorkspaceCatalogPrice,
+  loadWorkspaceCatalog,
+  updateWorkspaceCatalogEntry,
+  updateWorkspaceCatalogPrice,
+} from '../../../server/catalog'
+import { handleCatalogMutation } from '../../../server/catalog-native'
+import type {
+  CatalogCurrency,
+  CatalogEntry,
+  CatalogPrice,
+  WorkspaceCatalogContext,
+} from '../../../server/private-ui-types'
+
+type Locale = 'en' | 'es'
+
+type CatalogSearch = {
+  includeArchived?: string
+  entry?: string
+  create?: string
+  sort?: string
+  direction?: string
+  created?: string
+  stockSaved?: string
+}
+
+// Legacy catalog strings, kept word for word in both locales.
+const LABELS: Record<Locale, Record<string, string>> = {
+  en: {
+    title: 'Catalog', description: 'Manage items and their price options.',
+    signedOut: 'Sign in to manage the catalog.',
+    denied: 'Workspace not available', deniedBody: 'This workspace is not available with your current permissions.',
+    disabledTitle: 'Catalog unavailable',
+    disabledBody: 'Catalog is unavailable for this workspace. Ask an administrator if you need access.',
+    create: 'Add item', newItem: 'New item', createAction: 'Create', cancel: 'Cancel', close: 'Close', save: 'Save',
+    entryDetails: 'Item details', editEntry: 'Edit item', prices: 'Price options',
+    addPrice: 'Add price', editPrice: 'Edit price', deletePrice: 'Delete price',
+    deletePriceConfirm: 'Delete this price permanently? Each item must keep at least one price.',
+    deleteConfirm: 'Delete this item permanently? This cannot be undone.',
+    confirm: 'Confirm', delete: 'Delete', archive: 'Archive', restore: 'Restore',
+    back: 'Back to catalog', status: 'Status', active: 'Active', archived: 'Archived',
+    filters: 'Filters', filterOperator: 'Operator', equals: 'is', applyFilters: 'Apply filters',
+    archiveStatus: 'Archive status', allRecords: 'All records', removeArchiveFilter: 'Remove archive status filter',
+    name: 'Name', duration: 'Duration in minutes (optional)', durationLabel: 'Duration',
+    durationIncrease: 'Increase duration', durationDecrease: 'Decrease duration',
+    notSet: 'Not set', firstPrice: 'First price', advancedPricing: 'Advanced pricing options',
+    createAmount: 'Price (optional)', amount: 'Amount (fixed prices only)',
+    priceHelp: 'For a fixed price, enter an amount. For a manual price, leave the amount empty.',
+    mode: 'Pricing mode', fixed: 'Fixed price', manual: 'Manual price',
+    currency: 'Currency', currencyUnavailable: 'Not available in this workspace',
+    decimals: 'decimal places', variant: 'Variant', eligibility: 'Eligibility (optional)',
+    emptyTitle: 'No items yet', emptyDescription: 'Add an item to start building your catalog.',
+    empty: 'No items yet.', emptyArchived: 'No archived items.',
+    invalid: 'Check the required fields, use a positive duration if provided, and enter a non-negative fixed amount with no more decimal places than the selected currency allows.',
+    lastPrice: 'An item must have at least one price.',
+    inUse: 'This item is in use. Archive it instead of deleting it.',
+    priceConflict: 'This price changed. Review the current value and retry your change.',
+    changed: 'Something went wrong. Try again.',
+    notFound: 'This item could not be found. The list has been refreshed.',
+    failure: 'The catalog request could not be completed. Review the current list and try again.',
+    forbidden: 'You do not have permission to make this change.',
+    saved: 'Item saved.', open: 'Open', actions: 'Actions',
+    deleteConfirmationRequired: 'Confirm that you want to delete this item.',
+    tableScroll: 'Scroll horizontally, or focus the table and use the arrow keys.',
+  },
+  es: {
+    title: 'Catálogo', description: 'Administra los elementos y sus opciones de precio.',
+    signedOut: 'Inicia sesión para gestionar el catálogo.',
+    denied: 'Espacio de trabajo no disponible', deniedBody: 'Este espacio de trabajo no está disponible con tus permisos actuales.',
+    disabledTitle: 'Catálogo no disponible',
+    disabledBody: 'El catálogo no está disponible para este espacio de trabajo. Pide acceso a un administrador si lo necesitas.',
+    create: 'Añadir elemento', newItem: 'Nuevo elemento', createAction: 'Crear', cancel: 'Cancelar', close: 'Cerrar', save: 'Guardar',
+    entryDetails: 'Detalles del elemento', editEntry: 'Editar elemento', prices: 'Opciones de precio',
+    addPrice: 'Añadir precio', editPrice: 'Editar precio', deletePrice: 'Eliminar precio',
+    deletePriceConfirm: '¿Eliminar este precio permanentemente? Cada elemento debe conservar al menos un precio.',
+    deleteConfirm: '¿Eliminar este elemento permanentemente? Esta acción no se puede deshacer.',
+    confirm: 'Confirmar', delete: 'Eliminar', archive: 'Archivar', restore: 'Restaurar',
+    back: 'Volver al catálogo', status: 'Estado', active: 'Activas', archived: 'Archivada',
+    filters: 'Filtros', filterOperator: 'Operador', equals: 'es', applyFilters: 'Aplicar filtros',
+    archiveStatus: 'Estado de archivo', allRecords: 'Todos los registros', removeArchiveFilter: 'Quitar filtro de estado de archivo',
+    name: 'Nombre', duration: 'Duración en minutos (opcional)', durationLabel: 'Duración',
+    durationIncrease: 'Aumentar duración', durationDecrease: 'Reducir duración',
+    notSet: 'Sin definir', firstPrice: 'Primer precio', advancedPricing: 'Opciones avanzadas de precio',
+    createAmount: 'Precio (opcional)', amount: 'Importe (solo precios fijos)',
+    priceHelp: 'Para un precio fijo, introduce un importe. Para un precio manual, deja el importe vacío.',
+    mode: 'Tipo de precio', fixed: 'Precio fijo', manual: 'Precio manual',
+    currency: 'Moneda', currencyUnavailable: 'No disponible en este espacio de trabajo',
+    decimals: 'decimales', variant: 'Variante', eligibility: 'Elegibilidad (opcional)',
+    emptyTitle: 'Aún no hay elementos', emptyDescription: 'Añade un elemento para empezar a crear tu catálogo.',
+    empty: 'Aún no hay elementos.', emptyArchived: 'No hay elementos archivados.',
+    invalid: 'Revisa los campos obligatorios, usa una duración positiva si corresponde e introduce un importe fijo no negativo con los decimales permitidos por la moneda seleccionada.',
+    lastPrice: 'Un elemento debe tener al menos un precio.',
+    inUse: 'Este elemento está en uso. Archívalo en lugar de eliminarlo.',
+    priceConflict: 'Este precio cambió. Revisa el valor actual y vuelve a intentar el cambio.',
+    changed: 'Algo salió mal. Inténtalo de nuevo.',
+    notFound: 'No se encontró este elemento. La lista se ha actualizado.',
+    failure: 'No se pudo completar la solicitud del catálogo. Revisa la lista actual e inténtalo de nuevo.',
+    forbidden: 'No tienes permiso para hacer este cambio.',
+    saved: 'Elemento guardado.', open: 'Abrir', actions: 'Acciones',
+    deleteConfirmationRequired: 'Confirma que quieres eliminar este elemento.',
+    tableScroll: 'Desplázate horizontalmente o enfoca la tabla y usa las teclas de flecha.',
+  },
+}
+
+const rootApi = getRouteApi('__root__')
+
+export const Route = createFileRoute('/workspaces/$workspaceId/catalog')({
+  server: { handlers: { POST: ({ request, params }) => handleCatalogMutation(request, params.workspaceId) } },
+  head: () => ({ meta: [{ title: 'Catalog' }] }),
+  validateSearch: (search: Record<string, unknown>): CatalogSearch => {
+    const text = (value: unknown) =>
+      typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+        ? String(value) !== ''
+          ? String(value)
+          : undefined
+        : undefined
+    return {
+      includeArchived: text(search.includeArchived),
+      entry: text(search.entry),
+      create: text(search.create),
+      sort: text(search.sort),
+      direction: text(search.direction),
+      created: text(search.created),
+      stockSaved: text(search.stockSaved),
+    }
+  },
+  loader: ({ params }) => {
+    const workspaceId = Number(params.workspaceId)
+    const returnTo = `/workspaces/${encodeURIComponent(params.workspaceId)}/catalog`
+    if (!Number.isInteger(workspaceId) || workspaceId <= 0) return Promise.resolve({ status: 'denied' as const })
+    return loadWorkspaceCatalog({ data: { workspaceId } }).then(async (result) => {
+      if (result.status === 'signed-out') {
+        throw redirect({ href: `/login?return_to=${encodeURIComponent(returnTo)}` })
+      }
+      return result
+    })
+  },
+  component: CatalogPage,
+})
+
+type PriceDraft = {
+  mode: string
+  amount: string
+  currency: string
+  variant: string
+  eligibility: string
+}
+
+function defaultCurrency(currencies: CatalogCurrency[]): string {
+  return currencies.find((c) => c.default)?.code ?? currencies[0]?.code ?? ''
+}
+
+function priceToDraft(price: CatalogPrice, currencies: CatalogCurrency[]): PriceDraft {
+  return {
+    mode: price.mode,
+    amount: price.amount ?? '',
+    currency: price.currency || defaultCurrency(currencies),
+    variant: price.variant,
+    eligibility: price.eligibility,
+  }
+}
+
+function draftToInput(draft: PriceDraft) {
+  return {
+    mode: draft.mode,
+    amount: draft.mode === 'manual' || draft.amount.trim() === '' ? null : draft.amount.trim(),
+    currency: draft.currency,
+    variant: draft.variant,
+    eligibility: draft.eligibility,
+  }
+}
+
+function parseDuration(raw: string): number | null | undefined {
+  if (raw.trim() === '') return null
+  const value = Number(raw)
+  return Number.isInteger(value) ? value : undefined
+}
+
+function CatalogPage() {
+  const data = Route.useLoaderData()
+  const params = Route.useParams()
+  const search = Route.useSearch()
+  const rootData = rootApi.useLoaderData()
+  const locale: Locale = rootData?.shell?.user.locale === 'es' ? 'es' : 'en'
+  const labels = LABELS[locale]
+  const router = useRouter()
+  const errorRef = useRef<HTMLDivElement>(null)
+
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [hydrated, setHydrated] = useState(false)
+  useEffect(() => { setHydrated(true) }, [])
+
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(search.created === '1' ? labels.saved : null)
+  const [createName, setCreateName] = useState('')
+  const [createDuration, setCreateDuration] = useState('')
+  const [createAmount, setCreateAmount] = useState('')
+  const [createCurrency, setCreateCurrency] = useState('')
+  const [createOpen, setCreateOpen] = useState(search.create === 'true' || (data.status === 'ok' && !data.context?.canRead))
+  const [createAdvancedOpen, setCreateAdvancedOpen] = useState(false)
+  useEffect(() => { if (search.create === 'true') setCreateOpen(true) }, [search.create])
+  useEffect(() => { if (error && createOpen) setCreateAdvancedOpen(true) }, [error, createOpen])
+  const [editingEntry, setEditingEntry] = useState(false)
+  const [editName, setEditName] = useState('')
+  const [editDuration, setEditDuration] = useState('')
+  const [addingPrice, setAddingPrice] = useState(false)
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, PriceDraft>>({})
+  const [newPrice, setNewPrice] = useState<PriceDraft | null>(null)
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState(false)
+  const [confirmDeletePriceId, setConfirmDeletePriceId] = useState('')
+
+  useEffect(() => { if (error) errorRef.current?.focus() }, [error])
+
+  const context: WorkspaceCatalogContext | null = data.status === 'ok' ? data.context : null
+  const basePath = `/workspaces/${encodeURIComponent(params.workspaceId)}/catalog`
+  const workspaceId = context ? context.workspaceId : Number(params.workspaceId)
+  const csrf = data.status === 'ok' ? (data.csrf ?? '') : ''
+  const includeArchived = search.includeArchived === 'true'
+  const archiveStatus = includeArchived ? 'true' : search.includeArchived === 'all' ? 'all' : 'false'
+
+  useEffect(() => {
+    if (!createCurrency && context) setCreateCurrency(defaultCurrency(context.currencies))
+  }, [context, createCurrency])
+
+  if (data.status === 'denied') {
+    return (
+      <main role="alert">
+        <h1 className="text-2xl font-bold">{labels.denied}</h1>
+        <p className="mt-2">{labels.deniedBody}</p>
+      </main>
+    )
+  }
+
+  const enabled = Boolean(context?.catalogEnabled)
+  const canCreate = Boolean(context?.canCreate && enabled)
+  const canUpdate = Boolean(context?.canUpdate && enabled)
+  const canArchive = Boolean(context?.canArchive && enabled)
+  const canRestore = Boolean(context?.canRestore && enabled)
+  const canPriceCreate = Boolean(context?.canPriceCreate && enabled)
+  const canPriceUpdate = Boolean(context?.canPriceUpdate && enabled)
+  const canPriceDelete = Boolean(context?.canPriceDelete && enabled)
+  const currencies = context?.currencies ?? []
+  const allEntries = context?.entries ?? []
+
+  let visible = allEntries.filter((e) => search.entry ? e.id === search.entry : archiveStatus === 'all' || e.archived === includeArchived)
+  if (!search.entry && (search.sort === 'name' || search.sort === 'duration')) {
+    const descending = search.direction === 'desc'
+    visible = [...visible].sort((a, b) => {
+      let cmp = 0
+      if (search.sort === 'name') cmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+      else {
+        const da = a.durationMinutes ?? null
+        const db = b.durationMinutes ?? null
+        cmp = da === null && db === null ? 0 : da === null ? -1 : db === null ? 1 : da - db
+      }
+      return descending ? -cmp : cmp
+    })
+  }
+  const detailEntry: CatalogEntry | undefined = search.entry
+    ? allEntries.find((e) => e.id === search.entry)
+    : undefined
+
+  function showProblem(code: string | undefined, status: number) {
+    if (code === 'catalog-invalid') { setError(labels.invalid); return }
+    if (code === 'catalog-last-price') { setError(labels.lastPrice); return }
+    if (code === 'catalog-in-use') { setError(labels.inUse); return }
+    if (code === 'catalog-price-conflict') { setError(labels.priceConflict); void router.invalidate(); return }
+    if (code === 'catalog-changed') { setError(labels.changed); void router.invalidate(); return }
+    if (code === 'catalog-not-found') { setError(labels.notFound); void router.invalidate(); return }
+    if (code === 'forbidden' || code === 'workspace-forbidden' || status === 403) { setError(labels.forbidden); return }
+    if (status === 401) { void router.invalidate(); return }
+    setError(labels.failure)
+  }
+
+  function sortHref(key: string): string {
+    const query = new URLSearchParams()
+    if (archiveStatus !== 'false') query.set('includeArchived', archiveStatus)
+    const active = search.sort === key
+    query.set('sort', key)
+    query.set('direction', active && search.direction !== 'desc' ? 'desc' : 'asc')
+    return `${basePath}?${query.toString()}`
+  }
+
+  async function onCreate(event: FormEvent) {
+    event.preventDefault()
+    const duration = parseDuration(createDuration)
+    if (duration === undefined) { setError(labels.invalid); return }
+    setBusy('create'); setError(null); setNotice(null)
+    try {
+      const outcome = await createWorkspaceCatalogEntry({
+        data: {
+          workspaceId, csrf,
+          body: {
+            name: createName,
+            durationMinutes: duration,
+            price: {
+              amount: createAmount.trim() === '' ? null : createAmount.trim(),
+              currency: createCurrency || defaultCurrency(currencies),
+              variant: 'Standard',
+              eligibility: '',
+            },
+          },
+        },
+      })
+      if ((outcome.status === 201 || outcome.status === 200) && outcome.result) {
+        setCreateOpen(false)
+        setCreateName(''); setCreateDuration(''); setCreateAmount(''); setCreateCurrency(defaultCurrency(currencies))
+        setNotice(labels.saved)
+        await router.invalidate()
+        return
+      } else if (outcome.problem) {
+        showProblem(outcome.problem.code, outcome.status)
+      } else setError(labels.failure)
+    } catch {
+      setError(labels.failure)
+    } finally { setBusy(null) }
+  }
+
+  async function onEditEntry(entry: CatalogEntry, event: FormEvent) {
+    event.preventDefault()
+    const duration = parseDuration(editDuration)
+    if (duration === undefined) { setError(labels.invalid); return }
+    setBusy(entry.id); setError(null)
+    try {
+      const outcome = await updateWorkspaceCatalogEntry({
+        data: { workspaceId, entryId: entry.id, csrf, body: { name: editName, durationMinutes: duration, revision: entry.revision } },
+      })
+      if (outcome.status === 200 && outcome.result) {
+        setEditingEntry(false)
+        await router.invalidate()
+      } else if (outcome.problem) showProblem(outcome.problem.code, outcome.status)
+      else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  async function onArchive(entry: CatalogEntry, archived: boolean) {
+    setBusy(entry.id); setError(null)
+    try {
+      const outcome = await archiveWorkspaceCatalogEntry({
+        data: { workspaceId, entryId: entry.id, csrf, body: { archived } },
+      })
+      if (outcome.status === 200 && outcome.result) await router.invalidate()
+      else if (outcome.problem) showProblem(outcome.problem.code, outcome.status)
+      else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  async function onDeleteEntry(entry: CatalogEntry) {
+    setBusy(entry.id); setError(null); setConfirmDeleteEntry(false)
+    try {
+      const outcome = await deleteWorkspaceCatalogEntry({
+        data: { workspaceId, entryId: entry.id, csrf, body: { confirm: true } },
+      })
+      if (outcome.status === 200 && outcome.result) window.location.assign(basePath)
+      else if (outcome.problem) {
+        if (outcome.problem.code === 'catalog-delete-confirmation-required') setError(labels.deleteConfirmationRequired)
+        else showProblem(outcome.problem.code, outcome.status)
+      } else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  async function onAddPrice(entry: CatalogEntry, event: FormEvent) {
+    event.preventDefault()
+    if (!newPrice) return
+    setBusy(`add-${entry.id}`); setError(null)
+    try {
+      const outcome = await addWorkspaceCatalogPrice({
+        data: { workspaceId, entryId: entry.id, csrf, body: draftToInput(newPrice) },
+      })
+      if (outcome.status === 201 && outcome.result) {
+        setAddingPrice(false); setNewPrice(null)
+        await router.invalidate()
+      } else if (outcome.problem) showProblem(outcome.problem.code, outcome.status)
+      else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  async function onEditPrice(entry: CatalogEntry, price: CatalogPrice, event: FormEvent) {
+    event.preventDefault()
+    const draft = priceDrafts[price.id]
+    if (!draft) return
+    setBusy(price.id); setError(null)
+    try {
+      const outcome = await updateWorkspaceCatalogPrice({
+        data: {
+          workspaceId, entryId: entry.id, priceId: price.id, csrf,
+          body: { ...draftToInput(draft), revision: price.revision },
+        },
+      })
+      if (outcome.status === 200 && outcome.result) {
+        setPriceDrafts((current) => {
+          const next = { ...current }
+          delete next[price.id]
+          return next
+        })
+        await router.invalidate()
+      } else if (outcome.problem) showProblem(outcome.problem.code, outcome.status)
+      else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  async function onDeletePrice(entry: CatalogEntry, price: CatalogPrice) {
+    setBusy(price.id); setError(null); setConfirmDeletePriceId('')
+    try {
+      const outcome = await deleteWorkspaceCatalogPrice({
+        data: { workspaceId, entryId: entry.id, priceId: price.id, csrf, body: {} },
+      })
+      if (outcome.status === 200 && outcome.result) await router.invalidate()
+      else if (outcome.problem) showProblem(outcome.problem.code, outcome.status)
+      else setError(labels.failure)
+    } catch { setError(labels.failure) } finally { setBusy(null) }
+  }
+
+  function openEditEntry(entry: CatalogEntry) {
+    setEditName(entry.name)
+    setEditDuration(entry.durationMinutes === null || entry.durationMinutes === undefined ? '' : String(entry.durationMinutes))
+    setEditingEntry(true)
+    setError(null)
+  }
+
+  function openAddPrice() {
+    setNewPrice({ mode: 'manual', amount: '', currency: defaultCurrency(currencies), variant: '', eligibility: '' })
+    setAddingPrice(true)
+    setError(null)
+  }
+
+  function openEditPrice(price: CatalogPrice) {
+    setPriceDrafts((current) => ({ ...current, [price.id]: priceToDraft(price, currencies) }))
+    setError(null)
+  }
+
+  const detailHref = (entry: CatalogEntry) => {
+    const query = new URLSearchParams()
+    query.set('entry', entry.id)
+    if (search.sort) query.set('sort', search.sort)
+    if (search.direction) query.set('direction', search.direction)
+    return `${basePath}?${query.toString()}`
+  }
+
+  const priceSummary = (price: CatalogPrice) => (
+    <span>
+      <strong>{price.variant}</strong>{' — '}
+      {price.amount !== null && price.amount !== undefined ? `${price.amount} ` : `${labels.manual} `}
+      <span>{price.currency}</span>
+      {price.amount !== null && price.amount !== undefined ? <span> · {labels.fixed}</span> : null}
+      {price.eligibility ? <span> — {price.eligibility}</span> : null}
+    </span>
+  )
+
+  const durationText = (entry: CatalogEntry) =>
+    entry.durationMinutes === null || entry.durationMinutes === undefined
+      ? labels.notSet
+      : `${entry.durationMinutes} min`
+
+  const currencySelect = (props: {
+    id: string
+    label: string
+    value: string
+    autoFocus?: boolean
+    onChange: (value: string) => void
+  }) => (
+    <div>
+      <label htmlFor={props.id} className="mt-1 block font-medium">{props.label}</label>
+      <Combobox id={props.id} name="currency" required value={props.value} onValueChange={(next) => props.onChange((typeof next === 'string' ? next : ''))} className="mt-1 min-h-11 w-full max-w-md" items={[...currencies.map((c) => (
+          ({ value: String(c.code), label: `${c.code} — ${c.decimals} ${labels.decimals}` })
+        )), ...(props.value && !currencies.some((c) => c.code === props.value) ? [{ value: String(props.value), label: `${props.value} — ${labels.currencyUnavailable}` }] : [])]} />
+    </div>
+  )
+
+  const priceFields = (props: {
+    idPrefix: string
+    draft: PriceDraft
+    amountLabel: string
+    onChange: (draft: PriceDraft) => void
+  }) => (
+    <>
+      <div>
+        <label htmlFor={`${props.idPrefix}-mode`} className="mt-1 block font-medium">{labels.mode}</label>
+        <Select id={`${props.idPrefix}-mode`} name="mode" value={props.draft.mode} onValueChange={(next) => props.onChange({ ...props.draft, mode: (typeof next === 'string' ? next : '') })} className="mt-1 min-h-11 w-full max-w-md" items={[{ value: 'fixed', label: labels.fixed }, { value: 'manual', label: labels.manual }]} />
+      </div>
+      <div>
+        <label htmlFor={`${props.idPrefix}-amount`} className="mt-1 block font-medium">{props.amountLabel}</label>
+        <Input
+          id={`${props.idPrefix}-amount`} name="amount" type="text" inputMode="decimal" autoComplete="off"
+          value={props.draft.amount} disabled={props.draft.mode === 'manual'}
+          onChange={(event) => props.onChange({ ...props.draft, amount: event.target.value })}
+          className="mt-1 min-h-11 w-full max-w-md"
+        />
+      </div>
+      <p className="text-sm opacity-80">{labels.priceHelp}</p>
+      {currencySelect({
+        id: `${props.idPrefix}-currency`,
+        label: labels.currency,
+        value: props.draft.currency,
+        onChange: (value) => props.onChange({ ...props.draft, currency: value }),
+      })}
+      <div>
+        <label htmlFor={`${props.idPrefix}-variant`} className="mt-1 block font-medium">{labels.variant}</label>
+        <Input
+          id={`${props.idPrefix}-variant`} name="variant" type="text" required autoComplete="off"
+          value={props.draft.variant}
+          onChange={(event) => props.onChange({ ...props.draft, variant: event.target.value })}
+          className="mt-1 min-h-11 w-full max-w-md"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${props.idPrefix}-eligibility`} className="mt-1 block font-medium">{labels.eligibility}</label>
+        <Input
+          id={`${props.idPrefix}-eligibility`} name="eligibility" type="text" autoComplete="off"
+          value={props.draft.eligibility}
+          onChange={(event) => props.onChange({ ...props.draft, eligibility: event.target.value })}
+          className="mt-1 min-h-11 w-full max-w-md"
+        />
+      </div>
+    </>
+  )
+
+  return (
+    <div className="catalog-page flex flex-col gap-6">
+      <noscript><style>{'.catalog-page button[type="button"] { display: none; }'}</style></noscript>
+      {search.entry ? (
+        <p><a href={basePath} className="text-primary underline underline-offset-4">{labels.back}</a></p>
+      ) : null}
+
+      <div className="feature-list-heading flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-2xl font-bold">{search.entry && detailEntry ? detailEntry.name : labels.title}</h1>
+        {!search.entry && canCreate ? (
+          <button type="button" className={buttonVariants({ className: "min-h-11" })} onClick={() => { setError(null); setCreateOpen(true) }}>{labels.create}</button>
+        ) : null}
+      </div>
+      <p className="text-sm opacity-80">{labels.description}</p>
+
+      {context && !context.catalogEnabled ? (
+        <div role="alert" className="rounded-md border border-border bg-muted p-3 text-foreground outline-none">
+          <span><strong>{labels.disabledTitle}.</strong> {labels.disabledBody}</span>
+        </div>
+      ) : null}
+
+      {notice ? (
+        <p role="status" className="rounded-md border border-border bg-surface p-3 text-foreground outline-none"><span>{notice}</span></p>
+      ) : null}
+
+      {error && !createOpen ? (
+        <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md border border-destructive p-3 text-destructive outline-none">
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      {canCreate && !search.entry ? <noscript><details open={search.create === 'true' || !context?.canRead}>
+        <summary className={buttonVariants({ className: 'min-h-11 w-fit cursor-pointer' })}>{labels.create}</summary>
+        <form method="post" action={basePath} className="mt-4 flex flex-col gap-4">
+          <input type="hidden" name="csrf" value={csrf} />
+          <input type="hidden" name="locale" value={locale} />
+          <label className="mt-1 block font-medium">{labels.name}<input className="mt-1 min-h-11 w-full max-w-md" name="name" required /></label>
+          <label className="mt-1 block font-medium">{labels.duration}<input className="mt-1 min-h-11 w-full max-w-md" name="duration_minutes" type="number" min="1" step="1" /></label>
+          <label className="mt-1 block font-medium">{labels.createAmount}<input className="mt-1 min-h-11 w-full max-w-md" name="amount" inputMode="decimal" /></label>
+          <label className="mt-1 block font-medium">{labels.currency}
+            <select className="mt-1 min-h-11 w-full max-w-md" name="currency" defaultValue={defaultCurrency(currencies)} required>
+              {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code} — {currency.decimals}</option>)}
+            </select>
+          </label>
+          <button className={buttonVariants({ className: 'min-h-11 w-fit' })} type="submit">{labels.createAction}</button>
+        </form>
+      </details></noscript> : null}
+      {canCreate && !search.entry ? (
+        <Dialog open={hydrated && createOpen} onClose={() => { setError(null); setCreateOpen(false) }} title={labels.newItem} closeLabel={labels.close} size="sm" preventClose={busy !== null}>
+            {error ? (
+              <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-md border border-destructive p-3 text-destructive outline-none">
+                <span>{error}</span>
+              </div>
+            ) : null}
+            <form className="mt-4 flex flex-col gap-4" method="post" action={basePath} noValidate onSubmit={(event) => void onCreate(event)}>
+              <input type="hidden" name="csrf" value={csrf} />
+              <input type="hidden" name="locale" value={locale} />
+              <h3 className="font-semibold">{labels.entryDetails}</h3>
+              <div>
+                <label htmlFor="catalog-create-name" className="mt-1 block font-medium">{labels.name}</label>
+                <Input
+                  id="catalog-create-name" name="name" type="text" required autoComplete="off"
+                  value={createName} onChange={(event) => setCreateName(event.target.value)}
+                  className="mt-1 min-h-11 w-full max-w-md"
+                />
+              </div>
+              <h3 className="font-semibold">{labels.firstPrice}</h3>
+              <p className="text-sm opacity-80">{labels.priceHelp}</p>
+              <div>
+                <label htmlFor="catalog-create-amount" className="mt-1 block font-medium">{labels.createAmount}</label>
+                <Input
+                  id="catalog-create-amount" name="amount" type="text" inputMode="decimal" autoComplete="off"
+                  value={createAmount} onChange={(event) => setCreateAmount(event.target.value)}
+                  aria-describedby="catalog-create-amount-help"
+                  className="mt-1 min-h-11 w-full max-w-md"
+                />
+                <p id="catalog-create-amount-help" className="mt-1 text-sm opacity-80">{labels.priceHelp}</p>
+              </div>
+              <Collapsible
+                open={createAdvancedOpen}
+                onOpenChange={setCreateAdvancedOpen}
+                trigger={labels.advancedPricing}
+                // shortcut: [&>svg:last-child]:hidden hides the wrapper's chevron (no chevron in the old summary); drop when ui/collapsible gains a chevron opt-out.
+                triggerClassName="min-h-11 w-auto cursor-pointer justify-start px-0 py-2 font-medium hover:bg-transparent [&>svg:last-child]:hidden"
+              >
+                <div className="mt-3 flex flex-col gap-4">
+                  <div>
+                    <label htmlFor="catalog-create-duration" className="mt-1 block font-medium">{labels.duration}</label>
+                    {/* SDK-057/SDK-083: NumberInput, FE NumberField mapping ('' <-> null, String back). Unenhanced submit sends the SSR default (SDK-021 caveat), as in frontend. */}
+                    <NumberInput
+                      id="catalog-create-duration" name="duration_minutes" min={1} step={1}
+                      incrementLabel={labels.durationIncrease} decrementLabel={labels.durationDecrease}
+                      value={createDuration === '' || !Number.isFinite(Number(createDuration)) ? null : Number(createDuration)}
+                      onValueChange={(next: number | null) => setCreateDuration(next === null ? '' : String(next))}
+                      className="mt-1 min-h-11 w-full max-w-md"
+                    />
+                  </div>
+                  {currencySelect({
+                    id: 'catalog-create-currency',
+                    label: labels.currency,
+                    value: createCurrency || defaultCurrency(currencies),
+                    onChange: setCreateCurrency,
+                  })}
+                  <p className="text-sm opacity-80">{labels.variant}: Standard</p>
+                </div>
+              </Collapsible>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" className="min-h-11" disabled={busy !== null}>
+                  {labels.createAction}
+                </Button>
+                <Button type="button" variant="outline" className="min-h-11" disabled={busy !== null} onClick={() => {
+                  setCreateName(''); setCreateDuration(''); setCreateAmount(''); setCreateCurrency(defaultCurrency(currencies))
+                  setError(null); setCreateAdvancedOpen(false); setCreateOpen(false)
+                }}>{labels.cancel}</Button>
+              </div>
+            </form>
+        </Dialog>
+      ) : null}
+
+      {context?.canRead && !search.entry ? (
+        hydrated ? (
+          <FilterPanel count={archiveStatus !== 'false' ? 1 : 0} labels={ { filters: labels.filters } } open={filterOpen} onOpenChange={setFilterOpen}>
+            {filterOpen ? (
+              <form action={basePath} className="flex flex-col gap-4 p-4" onSubmit={(event) => {
+                event.preventDefault()
+                const query = new URLSearchParams()
+                const status = new FormData(event.currentTarget).get('includeArchived')
+                if (status === 'true' || status === 'all') query.set('includeArchived', status)
+                if (search.sort) query.set('sort', search.sort)
+                if (search.direction) query.set('direction', search.direction)
+                window.location.href = `${basePath}?${query.toString()}`
+              }}>
+                {search.sort ? <input type="hidden" name="sort" value={search.sort} /> : null}
+                {search.direction ? <input type="hidden" name="direction" value={search.direction} /> : null}
+                <FilterCondition
+                  field={labels.archiveStatus}
+                  operator={<span aria-label={labels.filterOperator}>{labels.equals}</span>}
+                  value={<><label htmlFor="catalog-status" className="sr-only">{labels.archiveStatus}</label><Select id="catalog-status" name="includeArchived" defaultValue={archiveStatus} className="min-h-11" items={[{ value: 'false', label: labels.active }, { value: 'true', label: labels.archived }, { value: 'all', label: labels.allRecords }]} /></>}
+                />
+                <FilterActions applyLabel={labels.applyFilters} cancelLabel={labels.cancel} onCancel={() => setFilterOpen(false)} />
+              </form>
+            ) : null}
+          </FilterPanel>
+        ) : (
+          <form action={basePath} className="flex flex-wrap items-end gap-2">
+            {search.sort ? <input type="hidden" name="sort" value={search.sort} /> : null}
+            {search.direction ? <input type="hidden" name="direction" value={search.direction} /> : null}
+            <div>
+              <label htmlFor="catalog-status" className="mt-1 block font-medium">{labels.archiveStatus}</label>
+              {/* Keep native (SDK-057): changeable control of a filter form; must work without JS. */}
+              <Select id="catalog-status" name="includeArchived" defaultValue={archiveStatus} className="mt-1 min-h-11" items={[{ value: 'false', label: labels.active }, { value: 'true', label: labels.archived }, { value: 'all', label: labels.allRecords }]} />
+            </div>
+            <Button type="submit" className="min-h-11">{labels.applyFilters}</Button>
+          </form>
+        )
+      ) : null}
+
+      {context?.canRead && archiveStatus !== 'false' && !search.entry ? (
+        <p className="flex flex-wrap gap-2">
+          <a className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs font-medium gap-1 py-1 pl-3" aria-label={labels.removeArchiveFilter} href={`${basePath}?${new URLSearchParams({ ...(search.sort ? { sort: search.sort } : {}), ...(search.direction ? { direction: search.direction } : {}) }).toString()}`}>{labels.archiveStatus}: {includeArchived ? labels.archived : labels.allRecords} ×</a>
+        </p>
+      ) : null}
+
+      {context?.canRead && !search.entry && allEntries.length === 0 && !includeArchived ? (
+        <section className="flex min-h-64 flex-col items-center justify-center gap-4 px-4 text-center">
+          <h2 className="text-xl font-semibold">{labels.emptyTitle}</h2>
+          <p>{labels.emptyDescription}</p>
+          {canCreate ? (
+            <a className={buttonVariants({ className: "min-h-11" })} href={`${basePath}?create=true`}>{labels.create}</a>
+          ) : null}
+        </section>
+      ) : context?.canRead && !search.entry && visible.length === 0 ? (
+        <p role="status" className="text-sm opacity-80">{includeArchived ? labels.emptyArchived : labels.empty}</p>
+      ) : null}
+
+      {context?.canRead && !search.entry && visible.length > 0 ? (
+        <>
+          <p className="text-sm opacity-80 md:hidden">{labels.tableScroll}</p>
+          <div className="hidden overflow-x-auto md:block">
+            <Table className="w-full" aria-label={labels.title}>
+              <thead>
+                <tr>
+                  <th aria-sort={search.sort === 'name' ? (search.direction === 'desc' ? 'descending' : 'ascending') : undefined}>
+                    <a href={sortHref('name')} className="text-primary underline underline-offset-4">{labels.name}</a>
+                  </th>
+                  <th aria-sort={search.sort === 'duration' ? (search.direction === 'desc' ? 'descending' : 'ascending') : undefined}>
+                    <a href={sortHref('duration')} className="text-primary underline underline-offset-4">{labels.durationLabel}</a>
+                  </th>
+                  <th>{labels.prices}</th>
+                  <th>{labels.actions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((entry) => (
+                  <tr key={entry.id}>
+                    <td><a href={detailHref(entry)} className="text-primary underline underline-offset-4">{entry.name}</a>{entry.archived ? <span className="ml-2 inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs font-medium">{labels.archived}</span> : null}</td>
+                    <td>{durationText(entry)}</td>
+                    <td>
+                      {entry.prices.map((price) => (
+                        <span key={price.id} className="mr-2">
+                          {price.variant}: {price.amount ?? labels.manual} {price.currency}
+                        </span>
+                      ))}
+                    </td>
+                    <td>
+                      <span className="flex flex-wrap gap-2">
+                        <a className={buttonVariants({ variant: "outline", size: "sm", className: "min-h-11" })} href={detailHref(entry)}>{labels.open}</a>
+                        {!entry.archived && canArchive ? (
+                          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(entry, true)}>
+                            {labels.archive}
+                          </Button>
+                        ) : null}
+                        {entry.archived && canRestore ? (
+                          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(entry, false)}>
+                            {labels.restore}
+                          </Button>
+                        ) : null}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+          <ul className="flex flex-col gap-4 md:hidden">
+            {visible.map((entry) => (
+              <li key={entry.id} className="rounded-lg border border-border bg-surface text-foreground p-4 shadow-xl">
+                <dl className="flex flex-col gap-1">
+                  <dt className="text-sm opacity-70">{labels.name}</dt>
+                  <dd><a href={detailHref(entry)} className="text-primary underline underline-offset-4">{entry.name}</a>{entry.archived ? <span className="ml-2 inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs font-medium">{labels.archived}</span> : null}</dd>
+                  <dt className="text-sm opacity-70">{labels.durationLabel}</dt>
+                  <dd>{durationText(entry)}</dd>
+                  <dt className="text-sm opacity-70">{labels.prices}</dt>
+                  <dd>
+                    {entry.prices.map((price) => (
+                      <span key={price.id} className="mr-2">
+                        {price.variant}: {price.amount ?? labels.manual} {price.currency}
+                      </span>
+                    ))}
+                  </dd>
+                </dl>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <a className={buttonVariants({ variant: "outline", size: "sm", className: "min-h-11" })} href={detailHref(entry)}>{labels.open}</a>
+                  {!entry.archived && canArchive ? (
+                    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(entry, true)}>
+                      {labels.archive}
+                    </Button>
+                  ) : null}
+                  {entry.archived && canRestore ? (
+                    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(entry, false)}>
+                      {labels.restore}
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
+      {search.entry && context?.canRead && !detailEntry ? (
+        <p role="alert" className="rounded-md border border-destructive p-3 text-destructive outline-none"><span>{labels.notFound}</span></p>
+      ) : null}
+
+      {detailEntry ? (
+        <article className="rounded-lg border border-border bg-surface text-foreground p-4 shadow-xl sm:p-6">
+          <h2 className="text-lg font-semibold">{labels.entryDetails}</h2>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {detailEntry.archived ? <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs font-medium">{labels.archived}</span> : null}
+            <p className="text-sm">{labels.durationLabel}: {durationText(detailEntry)}</p>
+          </div>
+          {canUpdate && !editingEntry ? (
+            <div className="mt-3">
+              <p><span className="font-medium">{labels.name}:</span> {detailEntry.name}</p>
+              <Button
+                type="button" variant="secondary" size="sm" className="min-h-11 mt-2" disabled={busy !== null}
+                onClick={() => openEditEntry(detailEntry)}
+              >
+                {labels.editEntry}
+              </Button>
+            </div>
+          ) : null}
+
+          {canUpdate && editingEntry ? (
+            <form className="mt-4 flex flex-col gap-4" noValidate onSubmit={(event) => void onEditEntry(detailEntry, event)}>
+              <div>
+                <label htmlFor="catalog-entry-name" className="mt-1 block font-medium">{labels.name}</label>
+                <Input
+                  id="catalog-entry-name" name="name" type="text" required autoComplete="off"
+                  value={editName} onChange={(event) => setEditName(event.target.value)}
+                  className="mt-1 min-h-11 w-full max-w-md"
+                />
+              </div>
+              <div>
+                <label htmlFor="catalog-entry-duration" className="mt-1 block font-medium">{labels.duration}</label>
+                {/* SDK-057/SDK-083: NumberInput, same mapping as create duration above. */}
+                <NumberInput
+                  id="catalog-entry-duration" name="duration_minutes" min={1} step={1}
+                  incrementLabel={labels.durationIncrease} decrementLabel={labels.durationDecrease}
+                  value={editDuration === '' || !Number.isFinite(Number(editDuration)) ? null : Number(editDuration)}
+                  onValueChange={(next: number | null) => setEditDuration(next === null ? '' : String(next))}
+                  className="mt-1 min-h-11 w-full max-w-md"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" className="min-h-11" disabled={busy !== null}>{labels.save}</Button>
+                <Button type="button" variant="outline" className="min-h-11" disabled={busy !== null} onClick={() => setEditingEntry(false)}>
+                  {labels.cancel}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+
+          {canUpdate ? <noscript><details>
+            <summary className={buttonVariants({ variant: 'secondary', size: 'sm', className: 'min-h-11 w-fit cursor-pointer' })}>{labels.editEntry}</summary>
+            <form method="post" action={basePath} className="mt-4 flex flex-col gap-4">
+              <input type="hidden" name="csrf" value={csrf} />
+              <input type="hidden" name="locale" value={locale} />
+              <input type="hidden" name="action" value="edit-entry" />
+              <input type="hidden" name="entry" value={detailEntry.id} />
+              <input type="hidden" name="revision" value={detailEntry.revision} />
+              <label className="mt-1 block font-medium">{labels.name}<input className="mt-1 min-h-11 w-full max-w-md" name="name" defaultValue={detailEntry.name} required /></label>
+              <label className="mt-1 block font-medium">{labels.duration}<input className="mt-1 min-h-11 w-full max-w-md" name="duration_minutes" type="number" min="1" step="1" defaultValue={detailEntry.durationMinutes ?? ''} /></label>
+              <button className={buttonVariants({ className: 'min-h-11 w-fit' })} type="submit">{labels.save}</button>
+            </form>
+          </details></noscript> : null}
+
+          
+
+          <h3 className="mt-6 text-lg font-semibold">{labels.prices}</h3>
+          {canPriceCreate && !detailEntry.archived && !addingPrice ? (
+            <div className="mt-2">
+              <Button type="button" variant="secondary" size="sm" className="min-h-11" disabled={busy !== null} onClick={openAddPrice}>
+                {labels.addPrice}
+              </Button>
+            </div>
+          ) : null}
+
+          {canPriceCreate && !detailEntry.archived && addingPrice && newPrice ? (
+            <form className="mt-4 flex flex-col gap-4" noValidate onSubmit={(event) => void onAddPrice(detailEntry, event)}>
+              {priceFields({
+                idPrefix: `catalog-add-${detailEntry.id}`,
+                draft: newPrice,
+                amountLabel: labels.amount,
+                onChange: setNewPrice,
+              })}
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" className="min-h-11" disabled={busy !== null}>{labels.addPrice}</Button>
+                <Button
+                  type="button" variant="outline" className="min-h-11" disabled={busy !== null}
+                  onClick={() => { setAddingPrice(false); setNewPrice(null) }}
+                >
+                  {labels.cancel}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+
+          <ul className="mt-4 flex flex-col gap-3">
+            {detailEntry.prices.map((price) => {
+              const draft = priceDrafts[price.id]
+              return (
+                <li key={price.id} className="rounded-lg border border-border p-3">
+                  {!draft ? <p>{priceSummary(price)}</p> : null}
+                  {!draft && canPriceUpdate ? (
+                    <Button
+                      type="button" variant="secondary" size="sm" className="min-h-11 mt-2" disabled={busy !== null}
+                      onClick={() => openEditPrice(price)}
+                    >
+                      {labels.editPrice}
+                    </Button>
+                  ) : null}
+                  {!draft && canPriceDelete ? (
+                    <>
+                      <Button
+                        type="button" variant="outline" size="sm" className="min-h-11 mt-2 ml-2 border-destructive text-destructive"
+                        disabled={busy !== null} aria-expanded={confirmDeletePriceId === price.id}
+                        onClick={() => setConfirmDeletePriceId(confirmDeletePriceId === price.id ? '' : price.id)}
+                      >
+                        {labels.deletePrice}
+                      </Button>
+                      {confirmDeletePriceId === price.id ? (
+                        <div role="alert" className="rounded-md border border-border bg-muted p-3 text-foreground mt-3 outline-none">
+                          <span>{labels.deletePriceConfirm}</span>
+                          <Button type="button" variant="destructive" className="min-h-11" disabled={busy !== null} onClick={() => void onDeletePrice(detailEntry, price)}>
+                            {labels.confirm}
+                          </Button>
+                          <Button type="button" variant="outline" className="min-h-11" onClick={() => setConfirmDeletePriceId('')}>
+                            {labels.cancel}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {draft ? (
+                    <form className="flex flex-col gap-4" noValidate onSubmit={(event) => void onEditPrice(detailEntry, price, event)}>
+                      <p>{priceSummary(price)}</p>
+                      {priceFields({
+                        idPrefix: `catalog-edit-${price.id}`,
+                        draft,
+                        amountLabel: labels.amount,
+                        onChange: (next) => setPriceDrafts((current) => ({ ...current, [price.id]: next })),
+                      })}
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" className="min-h-11" disabled={busy !== null}>{labels.save}</Button>
+                        <Button
+                          type="button" variant="outline" className="min-h-11" disabled={busy !== null}
+                          onClick={() => setPriceDrafts((current) => {
+                            const next = { ...current }
+                            delete next[price.id]
+                            return next
+                          })}
+                        >
+                          {labels.cancel}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+
+          {(canArchive && !detailEntry.archived) || (canRestore && detailEntry.archived) || context?.canDelete ? (
+            <div className="mt-6 flex flex-wrap gap-2">
+              {detailEntry.archived && canRestore ? (
+                <Button type="button" variant="secondary" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(detailEntry, false)}>
+                  {labels.restore}
+                </Button>
+              ) : null}
+              {!detailEntry.archived && canArchive ? (
+                <Button type="button" variant="secondary" size="sm" className="min-h-11" disabled={busy !== null} onClick={() => void onArchive(detailEntry, true)}>
+                  {labels.archive}
+                </Button>
+              ) : null}
+              {context?.canDelete ? (
+                <Button
+                  type="button" variant="outline" size="sm" className="min-h-11 border-destructive text-destructive" disabled={busy !== null}
+                  aria-expanded={confirmDeleteEntry}
+                  onClick={() => setConfirmDeleteEntry(!confirmDeleteEntry)}
+                >
+                  {labels.delete}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {confirmDeleteEntry && context?.canDelete ? (
+            <div role="alert" className="rounded-md border border-border bg-muted p-3 text-foreground mt-3 outline-none">
+              <span>{labels.deleteConfirm}</span>
+              <Button type="button" variant="destructive" className="min-h-11" disabled={busy !== null} onClick={() => void onDeleteEntry(detailEntry)}>
+                {labels.confirm}
+              </Button>
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setConfirmDeleteEntry(false)}>
+                {labels.cancel}
+              </Button>
+            </div>
+          ) : null}
+        </article>
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,12 @@
+{
+  "template": {
+    "source": "https://github.com/dynamiscode/dynamis-code-apps-template",
+    "version": "0.1.1",
+    "commit": "3dedc381d4418dd588a5ad1e13b3a3f40f62b479"
+  },
+  "generatedAt": "2026-12-19T23:01:52.471614Z",
+  "capabilities": [
+    "Core",
+    "Identity"
+  ]
+}

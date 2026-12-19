@@ -1,0 +1,11 @@
+/.github/CODEOWNERS @davidlondono
+/.github/workflows/ @davidlondono
+/.release/ @davidlondono
+/VERSION @davidlondono
+/CHANGELOG.md @davidlondono
+/Dockerfile* @davidlondono
+/compose.yaml @davidlondono
+/compose.ai*.yaml @davidlondono
+/deploy/ai/ @davidlondono
+/Caddyfile @davidlondono
+/capabilities/manifest.json @davidlondono

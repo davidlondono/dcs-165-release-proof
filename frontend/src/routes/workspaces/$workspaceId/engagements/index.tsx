@@ -1,0 +1,694 @@
+import { Table } from '../../../../components/ui/table'
+import { FilterPanel } from '../../../../components/FilterPanel'
+import { FilterActions, FilterAddCondition, FilterConditionEditor } from '../../../../components/FilterCondition'
+import { Checkbox } from '../../../../components/ui/checkbox'
+import { badgeVariants } from '../../../../components/ui/badge'
+import { Select } from '../../../../components/ui/select'
+import { Input as ShadcnInput, InputClear, InputGroup } from '../../../../components/ui/input'
+import { buttonVariants } from '../../../../components/ui/button'
+import { useEffect, useState, type FormEvent, type MouseEvent } from 'react'
+import { createFileRoute, getRouteApi, useRouter } from '@tanstack/react-router'
+import { Dialog } from '../../../../components/ui/dialog'
+import { loadNewEngagement, type NewEngagementLoadResult } from '../../../../server/engagement-new'
+import { NewEngagementContent } from './new'
+import { StageSetup } from './-stage-setup'
+import { StageEditorNotice } from '../../../../components/stage-editor'
+import { applyWorkspaceTerms } from '../../../../lib/workspace-terms'
+import {
+  bulkMoveWorkspaceEngagements,
+  loadWorkspaceEngagements,
+} from '../../../../server/engagements'
+
+type Locale = 'en' | 'es'
+
+const LABELS: Record<Locale, Record<string, string>> = {
+  en: {
+    title: 'Engagements',
+    context: 'Track work across your clients.',
+    signedOut: 'You are signed out',
+    home: 'Home',
+    denied: 'Engagements are not available',
+    deniedBody: 'You do not have access to engagements in this workspace.',
+    homeSignedOutBody: 'Sign in to view engagements.',
+    search: 'Search engagements',
+    optional: '(optional)',
+    searchButton: 'Search',
+    clearSearch: 'Clear search',
+    clearFilters: 'Clear filters',
+    filter: 'Filter',
+    filters: 'Filters',
+    apply: 'Apply',
+    cancel: 'Cancel',
+    addCondition: 'Add condition',
+    field: 'Field',
+    operator: 'Operator',
+    is: 'is',
+    value: 'Value',
+    removeCondition: 'Remove condition',
+    stage: 'Stage',
+    assignee: 'Assignee',
+    all: 'All',
+    unassigned: 'Unassigned',
+    name: 'Name',
+    client: 'Client',
+    create: 'Create engagement', close: 'Close', loading: 'Loading…', loadFailed: 'Unable to load the form. Try again.', retry: 'Try again',
+    manageStages: 'Manage stages',
+    addOpenStage: 'Add an open stage',
+    addOpenStageBody: 'Engagements need an active Open stage. Add one in Manage stages.',
+    emptyTitle: 'No engagements yet',
+    emptyDescription: 'Create engagements to track work for a client.',
+    terminologyLink: 'Prefer another word for engagements? Change terminology',
+    noMatches: 'No engagements match these filters.',
+    rowsPastEnd: 'This page is empty. {total} rows match in total.',
+    firstPage: 'First page',
+    previous: 'Previous',
+    next: 'Next',
+    pages: 'Pages',
+    pageOf: 'Page {page} of {pages}',
+    open: 'Open',
+    sortBy: 'Sort by {name}',
+    moveStage: 'Move stage',
+    selectStage: 'Select an open stage',
+    bulkConfirm: 'I confirm this stage move.',
+    bulkMoveSelected: 'Move selected',
+    bulkSelected: '{count} selected',
+    bulkRequiresJs: 'JavaScript is required to select and move engagements.',
+    bulkSelectRow: 'Select {name}',
+    invalidMove: 'This stage move is not valid. Review the selection and try again.',
+    moveFailed: 'Unable to move the engagements.',
+    activeFilters: 'Active filters',
+    removeFilter: 'Remove',
+  },
+  es: {
+    title: 'Gestiones',
+    context: 'Da seguimiento al trabajo de tus clientes.',
+    signedOut: 'Tu sesión terminó',
+    home: 'Inicio',
+    denied: 'Las gestiones no están disponibles',
+    deniedBody: 'No tienes acceso a las gestiones en este espacio de trabajo.',
+    homeSignedOutBody: 'Inicia sesión para ver las gestiones.',
+    search: 'Buscar gestiones',
+    optional: '(opcional)',
+    searchButton: 'Buscar',
+    clearSearch: 'Borrar búsqueda',
+    clearFilters: 'Borrar filtros',
+    filter: 'Filtrar',
+    filters: 'Filtros',
+    apply: 'Aplicar',
+    cancel: 'Cancelar',
+    addCondition: 'Agregar condición',
+    field: 'Campo',
+    operator: 'Operador',
+    is: 'es',
+    value: 'Valor',
+    removeCondition: 'Quitar condición',
+    stage: 'Etapa',
+    assignee: 'Asignado a',
+    all: 'Todas',
+    unassigned: 'Sin asignar',
+    name: 'Nombre',
+    client: 'Cliente',
+    create: 'Crear gestión', close: 'Cerrar', loading: 'Cargando…', loadFailed: 'No se pudo cargar el formulario. Vuelve a intentarlo.', retry: 'Volver a intentar',
+    manageStages: 'Gestionar etapas',
+    addOpenStage: 'Añadir una etapa abierta',
+    addOpenStageBody: 'Las gestiones necesitan una etapa abierta activa. Añade una en Gestionar etapas.',
+    emptyTitle: 'Aún no hay gestiones',
+    emptyDescription: 'Crea gestiones para dar seguimiento al trabajo de un cliente.',
+    terminologyLink: '¿Prefieres otra palabra para las gestiones? Cambia la terminología',
+    noMatches: 'No hay gestiones que coincidan con estos filtros.',
+    rowsPastEnd: 'Esta página está vacía. Coinciden {total} filas en total.',
+    firstPage: 'Primera página',
+    previous: 'Anterior',
+    next: 'Siguiente',
+    pages: 'Páginas',
+    pageOf: 'Página {page} de {pages}',
+    open: 'Abrir',
+    sortBy: 'Ordenar por {name}',
+    moveStage: 'Mover etapa',
+    selectStage: 'Selecciona una etapa abierta',
+    bulkConfirm: 'Confirmo este cambio de etapa.',
+    bulkMoveSelected: 'Mover seleccionadas',
+    bulkSelected: '{count} seleccionados',
+    bulkRequiresJs: 'Se necesita JavaScript para seleccionar y mover gestiones.',
+    bulkSelectRow: 'Seleccionar {name}',
+    invalidMove: 'Este movimiento de etapa no es válido. Revisa las etapas y vuelve a intentarlo.',
+    moveFailed: 'No se pudieron mover las gestiones.',
+    activeFilters: 'Filtros activos',
+    removeFilter: 'Quitar',
+  },
+}
+
+type EngagementsSearch = {
+  q?: string
+  stage?: string
+  assignee?: string
+  sort?: string
+  direction?: string
+  page?: number
+}
+
+const rootApi = getRouteApi('__root__')
+
+export const Route = createFileRoute('/workspaces/$workspaceId/engagements/')({
+  validateSearch: (search: Record<string, unknown>): EngagementsSearch => {
+    const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+    const pageRaw = Number(search.page)
+    return {
+      q: text(search.q),
+      stage: text(search.stage),
+      assignee: text(search.assignee),
+      sort: text(search.sort),
+      direction: search.direction === 'asc' || search.direction === 'desc' ? search.direction : undefined,
+      page: Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : undefined,
+    }
+  },
+  loaderDeps: ({ search }: { search: EngagementsSearch }) => search,
+  loader: ({ params, deps }: { params: { workspaceId: string }; deps: EngagementsSearch }) =>
+    loadWorkspaceEngagements({ data: { workspaceId: Number(params.workspaceId), ...deps } }),
+  component: WorkspaceEngagementsPage,
+})
+
+function buildParams(search: EngagementsSearch, overrides: Partial<EngagementsSearch>): URLSearchParams {
+  const merged = { ...search, ...overrides }
+  const params = new URLSearchParams()
+  if (merged.q) params.set('q', merged.q)
+  if (merged.stage) params.set('stage', merged.stage)
+  if (merged.assignee) params.set('assignee', merged.assignee)
+  if (merged.sort) params.set('sort', merged.sort)
+  if (merged.direction) params.set('direction', merged.direction)
+  if (merged.page && merged.page > 1) params.set('page', String(merged.page))
+  return params
+}
+
+function hrefFor(path: string, search: EngagementsSearch, overrides: Partial<EngagementsSearch>): string {
+  const params = buildParams(search, overrides)
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  return `${path}${suffix}`
+}
+
+function sortHref(path: string, search: EngagementsSearch, key: string): string {
+  const descending = search.sort === key && search.direction !== 'desc'
+  return hrefFor(path, search, { sort: key, direction: descending ? 'desc' : 'asc', page: 1 })
+}
+
+function NewEngagementDialog({ workspaceId, labels, onClose, onCreated }: {
+  workspaceId: number
+  labels: Record<string, string>
+  onClose: () => void
+  onCreated: () => void
+}) {
+  const [data, setData] = useState<NewEngagementLoadResult | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    void loadNewEngagement({ data: { workspaceId } }).then((result) => {
+      if (!active) return
+      if (result.status === 'signed-out') {
+        window.location.href = `/login?return_to=${encodeURIComponent(`/workspaces/${workspaceId}/engagements/new`)}`
+      } else setData(result)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [workspaceId, attempt])
+
+  return (
+    <Dialog open onClose={onClose} title={labels.create} closeLabel={labels.close} size="form" preventClose={busy}>
+      {failed ? (
+        <div role="alert"><p>{labels.loadFailed}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>{labels.retry}</button></div>
+      ) : data ? (
+        <NewEngagementContent data={data} params={{ workspaceId: String(workspaceId) }} onClose={onClose} onCreated={onCreated} onBusyChange={setBusy} />
+      ) : <p role="status">{labels.loading}</p>}
+    </Dialog>
+  )
+}
+
+function WorkspaceEngagementsPage() {
+  const search: EngagementsSearch = Route.useSearch()
+  const data = Route.useLoaderData()
+  const rootData = rootApi.useLoaderData()
+  const locale: Locale = rootData?.shell?.user?.locale === 'es' ? 'es' : 'en'
+  const labels = applyWorkspaceTerms(LABELS[locale], locale, data.status === 'ok' ? data.engagements.workItemLabelSingular : '', data.status === 'ok' ? data.engagements.workItemLabelPlural : '')
+  const [selected, setSelected] = useState<string[]>([])
+  const [moveError, setMoveError] = useState<string | null>(null)
+  const [moveBusy, setMoveBusy] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [setupSaved, setSetupSaved] = useState(false)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [filterFields, setFilterFields] = useState<('stage' | 'assignee')[]>([])
+  const [filterValues, setFilterValues] = useState({ stage: '', assignee: '' })
+  const router = useRouter()
+  const openCreate = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    setCreateOpen(true)
+  }
+
+  if (data.status === 'signed-out') {
+    return (
+      <main>
+        <h1 className="text-2xl font-bold">{labels.signedOut}</h1>
+        <p className="mt-2">
+          {labels.homeSignedOutBody}{' '}
+          <a className="underline underline-offset-4" href="/">
+            {labels.home}
+          </a>
+        </p>
+      </main>
+    )
+  }
+  if (data.status !== 'ok') {
+    return (
+      <main role="alert">
+        <h1 className="text-2xl font-bold">{labels.denied}</h1>
+        <p className="mt-2">{labels.deniedBody}</p>
+      </main>
+    )
+  }
+
+  const context = data.engagements
+  const csrfToken = data.csrf
+  const workspaceId = context.workspaceId
+  const base = `/workspaces/${workspaceId}`
+  const pagePath = `${base}/engagements`
+  const page = context.page
+  const limit = context.limit
+  const pageCount = limit > 0 ? Math.max(1, Math.ceil(context.total / limit)) : 1
+  const isEmptyList = context.totalAll === 0
+  const hasFilters = Boolean(search.q || search.stage || search.assignee)
+  const stageName = (id: string) => context.stages.find((s) => s.id === id)?.name ?? ''
+  const assigneeName = (id: string) =>
+    id === 'unassigned' ? labels.unassigned : (context.members.find((m) => m.id === id)?.email ?? id)
+  const itemStage = (id: string) => stageName(id)
+  const itemAssignee = (id: string) =>
+    context.members.find((m) => m.id === id)?.email ?? labels.unassigned
+  const movable = context.engagements.filter((e) => e.canUpdate)
+  const activeStages = context.stages.filter((s) => !s.archived)
+  const openStages = activeStages.filter((s) => s.kind === 'open')
+  const needsOpenStage = openStages.length === 0
+  const showSetup = activeStages.length === 0 || (setupSaved && openStages.length > 0)
+  const availableFields = (['stage', 'assignee'] as const).filter((field) =>
+    field === 'stage' ? context.stages.length > 0 : context.members.length > 0,
+  )
+  const setFiltersOpen = (open: boolean) => {
+    if (open) {
+      setFilterFields(availableFields.filter((field) => Boolean(search[field])))
+      setFilterValues({ stage: search.stage ?? '', assignee: search.assignee ?? '' })
+    }
+    setFilterOpen(open)
+  }
+
+  async function onBulkMove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!csrfToken) {
+      setMoveError(labels.moveFailed)
+      return
+    }
+    const form = new FormData(event.currentTarget)
+    const stageId = String(form.get('stage') ?? '')
+    setMoveBusy(true)
+    setMoveError(null)
+    const outcome = await bulkMoveWorkspaceEngagements({
+      data: { workspaceId, engagementIds: selected, stageId, confirm: true, csrf: csrfToken },
+    })
+    setMoveBusy(false)
+    if (outcome.problem) {
+      setMoveError(
+        outcome.status === 422
+          ? labels.invalidMove
+          : (outcome.problem.detail ?? labels.moveFailed),
+      )
+      return
+    }
+    window.location.href = hrefFor(pagePath, search, {})
+  }
+
+  const columns: { key: string; label: string }[] = [
+    { key: 'name', label: labels.name },
+    { key: 'client', label: labels.client },
+    { key: 'stage', label: labels.stage },
+    { key: 'assignee', label: labels.assignee },
+  ]
+
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">{labels.title}</h1>
+          <p className="mt-1 text-sm opacity-80">{labels.context}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {context.canReadStages ? (
+            <a className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} href={`${base}/settings/engagement-stages`}>
+              {labels.manageStages}
+            </a>
+          ) : null}
+          {!isEmptyList && context.canCreate && openStages.length > 0 ? (
+            <a className={buttonVariants({ variant: 'default', className: 'min-h-11' })} href={`${pagePath}/new`} aria-haspopup="dialog" onClick={openCreate}>
+              {labels.create}
+            </a>
+          ) : null}
+        </div>
+      </header>
+
+      {isEmptyList ? (
+        <>
+          {showSetup ? (
+            <StageSetup
+              workspaceId={workspaceId}
+              locale={locale}
+              canReadStages={context.canReadStages}
+              onSaved={() => {
+                setSetupSaved(true)
+                void router.invalidate()
+              }}
+              onCreate={() => setCreateOpen(true)}
+            />
+          ) : needsOpenStage ? (
+            <section aria-labelledby="add-open-stage-title" className="rounded-md border border-border bg-card p-6 text-card-foreground">
+              <h2 id="add-open-stage-title" className="text-lg font-semibold">{labels.addOpenStage}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{labels.addOpenStageBody}</p>
+              <a
+                className={buttonVariants({ variant: 'outline', className: 'mt-4 min-h-11' })}
+                href={`${base}/settings/engagement-stages`}
+              >
+                {labels.manageStages}
+              </a>
+            </section>
+          ) : (
+            <section className="flex min-h-64 flex-col items-center justify-center gap-4 px-4 text-center">
+              <h2 className="text-xl font-semibold">{labels.emptyTitle}</h2>
+              <p>{labels.emptyDescription}</p>
+              {context.canCreate ? (
+                <a className={buttonVariants({ variant: 'default', className: 'min-h-11' })} href={`${pagePath}/new`} aria-haspopup="dialog" onClick={openCreate}>
+                  {labels.create}
+                </a>
+              ) : null}
+            </section>
+          )}
+          {context.canManageLabel ? (
+            <p className="mt-4 text-sm">
+              <a className="underline underline-offset-2" href={`${base}/settings/general#terminology`}>{labels.terminologyLink}</a>
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {needsOpenStage ? (
+            <StageEditorNotice
+              variant="warning"
+              action={(
+                <a
+                  className={buttonVariants({ variant: 'outline', className: 'min-h-11' })}
+                  href={`${base}/settings/engagement-stages`}
+                >
+                  {labels.manageStages}
+                </a>
+              )}
+            >
+              <p className="font-medium">{labels.addOpenStage}</p>
+              <p className="text-sm text-muted-foreground">{labels.addOpenStageBody}</p>
+            </StageEditorNotice>
+          ) : null}
+          <div className="flex flex-wrap items-end gap-4">
+          <form
+            method="get"
+            action={pagePath}
+            className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end"
+            role="search"
+          >
+            <div>
+              <label htmlFor="engagement-search" className="block font-medium">
+                {labels.search} {labels.optional}
+              </label>
+              <InputGroup className="mt-1 min-h-11 w-full sm:w-auto">
+                <ShadcnInput
+                  id="engagement-search"
+                  name="q"
+                  type="search"
+                  maxLength={200}
+                  defaultValue={search.q ?? ''}
+                  placeholder={labels.search}
+                />
+                <InputClear aria-label={labels.clearSearch} />
+              </InputGroup>
+            </div>
+            {search.stage ? <input type="hidden" name="stage" value={search.stage} /> : null}
+            {search.assignee ? <input type="hidden" name="assignee" value={search.assignee} /> : null}
+            {search.sort ? <input type="hidden" name="sort" value={search.sort} /> : null}
+            {search.direction ? <input type="hidden" name="direction" value={search.direction} /> : null}
+            <button type="submit" className={buttonVariants({ variant: 'outline', className: 'min-h-11 w-full sm:w-auto' })}>
+              {labels.searchButton}
+            </button>
+            {hasFilters ? (
+              <a className="underline underline-offset-4 min-h-11 content-center" href={hrefFor(pagePath, search, { q: undefined, stage: undefined, assignee: undefined, page: 1 })}>
+                {labels.clearFilters}
+              </a>
+            ) : null}
+          </form>
+
+          <FilterPanel count={[search.stage, search.assignee].filter(Boolean).length} labels={ { filters: labels.filters } } open={filterOpen} onOpenChange={setFiltersOpen}>
+            <form method="get" action={pagePath} className="flex flex-col gap-4 p-4">
+              {search.q ? <input type="hidden" name="q" value={search.q} /> : null}
+              {search.sort ? <input type="hidden" name="sort" value={search.sort} /> : null}
+              {search.direction ? <input type="hidden" name="direction" value={search.direction} /> : null}
+              {!availableFields.includes('stage') && search.stage ? <input type="hidden" name="stage" value={search.stage} /> : null}
+              {!availableFields.includes('assignee') && search.assignee ? <input type="hidden" name="assignee" value={search.assignee} /> : null}
+              {filterFields.map((field) => (
+                <FilterConditionEditor key={field}
+                  field={field}
+                  fields={availableFields.filter((item) => item === field || !filterFields.includes(item)).map((item) => ({ value: item, label: labels[item] }))}
+                  onFieldChange={(next) => setFilterFields((current) => current.map((item) => item === field ? next : item))}
+                  operator={labels.is}
+                  value={ { kind: 'select', name: field, value: filterValues[field], onChange: (value) => setFilterValues((current) => ({ ...current, [field]: value })), options: field === 'stage'
+                    ? [{ value: '', label: labels.all }, ...context.stages.map((stage) => ({ value: String(stage.id), label: stage.name }))]
+                    : [{ value: '', label: labels.all }, { value: 'unassigned', label: labels.unassigned }, ...context.members.map((member) => ({ value: String(member.id), label: member.email }))] } }
+                  labels={ { field: labels.field, operator: labels.operator, value: labels.value, remove: `${labels.removeCondition}: ${labels[field]}` } }
+                  onRemove={() => setFilterFields((current) => current.filter((item) => item !== field))}
+                />
+              ))}
+              {filterFields.length < availableFields.length ? (
+                <FilterAddCondition label={labels.addCondition} onClick={() => {
+                  const next = availableFields.find((field) => !filterFields.includes(field))
+                  if (next) setFilterFields((current) => [...current, next])
+                }} />
+              ) : null}
+              <FilterActions applyLabel={labels.apply} cancelLabel={labels.cancel} onCancel={() => setFiltersOpen(false)} />
+            </form>
+          </FilterPanel>
+          </div>
+
+          {search.stage || search.assignee ? (
+            <ul className="flex flex-wrap gap-2" aria-label={labels.activeFilters}>
+              {search.stage ? (
+                <li className="flex items-center gap-2">
+                  <span className={badgeVariants({ variant: 'outline', className: 'gap-1 py-3' })}>
+                    {labels.stage} {stageName(search.stage)}
+                    <a
+                      className="underline underline-offset-4"
+                      href={hrefFor(pagePath, search, { stage: undefined, page: 1 })}
+                      aria-label={`${labels.removeFilter}: ${labels.stage}`}
+                    >
+                      ×
+                    </a>
+                  </span>
+                </li>
+              ) : null}
+              {search.assignee ? (
+                <li className="flex items-center gap-2">
+                  <span className={badgeVariants({ variant: 'outline', className: 'gap-1 py-3' })}>
+                    {labels.assignee} {assigneeName(search.assignee)}
+                    <a
+                      className="underline underline-offset-4"
+                      href={hrefFor(pagePath, search, { assignee: undefined, page: 1 })}
+                      aria-label={`${labels.removeFilter}: ${labels.assignee}`}
+                    >
+                      ×
+                    </a>
+                  </span>
+                </li>
+              ) : null}
+            </ul>
+          ) : null}
+
+          {context.engagements.length === 0 ? (
+            context.total > 0 ? (
+              <p role="status" className="text-sm opacity-80">
+                {labels.rowsPastEnd.replace('{total}', String(context.total))}{' '}
+                <a className="underline underline-offset-4" href={hrefFor(pagePath, search, { page: 1 })}>
+                  {labels.firstPage}
+                </a>
+              </p>
+            ) : hasFilters ? (
+              <div role="status" className="text-sm opacity-80">
+                <p>{labels.noMatches}</p>
+                <a className="underline underline-offset-4" href={hrefFor(pagePath, search, { q: undefined, stage: undefined, assignee: undefined, page: 1 })}>
+                  {labels.clearFilters}
+                </a>
+              </div>
+            ) : null
+          ) : (
+            <>
+              {context.selectable ? (
+                <form
+                  onSubmit={onBulkMove}
+                  className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end"
+                >
+                  <span className="text-sm" role="status" aria-live="polite">
+                    {labels.bulkSelected.replace('{count}', String(selected.length))}
+                  </span>
+                  <div>
+                    {/* SDK-074 class A/SDK-083 MAY-REPLACE re-checked: form has no method/action and no route POST handler; onBulkMove preventDefaults and calls the bulk-move server fn with JS-selected ids (Go endpoint is _internal JSON, not a form post) — JS-only proven. Uncontrolled Select: its named carrier is what FormData(event.currentTarget).get('stage') reads. */}
+                    <label htmlFor="bulk-engagement-stage" className="block font-medium">
+                      {labels.moveStage}
+                    </label>
+                    <Select
+                      id="bulk-engagement-stage"
+                      name="stage"
+                      required
+                      defaultValue=""
+                      className="mt-1 min-h-11 w-full sm:w-auto"
+                      items={[
+                        { value: '', label: labels.selectStage },
+                        ...openStages.map((stage) => ({ value: stage.id, label: stage.name })),
+                      ]}
+                    />
+                  </div>
+                  <label className="flex min-h-11 items-center gap-2">
+                    <Checkbox name="confirm" value="yes" required />
+                    {labels.bulkConfirm}
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={moveBusy || selected.length === 0}
+                    className={buttonVariants({ variant: 'outline', className: 'min-h-11 w-full sm:w-auto' })}
+                  >
+                    {labels.bulkMoveSelected}
+                  </button>
+                  {moveError ? (
+                    <p role="alert" className="w-full text-destructive">
+                      {moveError}
+                    </p>
+                  ) : null}
+                </form>
+              ) : null}
+              {context.selectable ? <noscript><p>{labels.bulkRequiresJs}</p></noscript> : null}
+
+              <div className="overflow-x-auto rounded-sm">
+                <Table aria-label={labels.title}>
+                  <thead>
+                    <tr>
+                      {context.selectable ? (
+                        <th>
+                          <Checkbox
+                            aria-label={labels.bulkMoveSelected}
+                            checked={movable.length > 0 && movable.every((e) => selected.includes(e.id))}
+                            onChange={(event) =>
+                              setSelected(event.target.checked ? movable.map((e) => e.id) : [])
+                            }
+                          />
+                        </th>
+                      ) : null}
+                      {columns.map((column) => {
+                        const active = search.sort === column.key
+                        const direction = active
+                          ? search.direction === 'desc'
+                            ? 'descending'
+                            : 'ascending'
+                          : undefined
+                        return (
+                          <th key={column.key} scope="col" aria-sort={direction}>
+                            <a
+                              href={sortHref(pagePath, search, column.key)}
+                              aria-label={labels.sortBy.replace('{name}', column.label)}
+                              className="inline-flex min-h-8 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            >
+                              {column.label}
+                              {active ? (search.direction === 'desc' ? ' ↓' : ' ↑') : ' ↕'}
+                            </a>
+                          </th>
+                        )
+                      })}
+                      <th>{labels.open}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {context.engagements.map((engagement) => (
+                      <tr key={engagement.id}>
+                        {context.selectable ? (
+                          <td>
+                            {engagement.canUpdate ? (
+                              <Checkbox
+                                checked={selected.includes(engagement.id)}
+                                onChange={(event) =>
+                                  setSelected((prev) =>
+                                    event.target.checked
+                                      ? [...prev, engagement.id]
+                                      : prev.filter((id) => id !== engagement.id),
+                                  )
+                                }
+                                aria-label={labels.bulkSelectRow.replace('{name}', engagement.name)}
+                              />
+                            ) : null}
+                          </td>
+                        ) : null}
+                        <td>
+                          <a className="underline underline-offset-4" href={`${pagePath}/${engagement.id}`}>
+                            {engagement.name}
+                          </a>
+                        </td>
+                        <td>
+                          <a className="underline underline-offset-4" href={`${base}/clients/${engagement.clientId}`}>
+                            {engagement.clientName}
+                          </a>
+                        </td>
+                        <td>{itemStage(engagement.stageId)}</td>
+                        <td>{itemAssignee(engagement.assigneeId)}</td>
+                        <td>
+                          <a className="underline underline-offset-4" href={`${pagePath}/${engagement.id}`}>
+                            {labels.open}
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            </>
+          )}
+
+          {context.total > 0 ? (
+            <nav className="flex flex-wrap items-center gap-3" aria-label={labels.pages}>
+              {page > 1 ? (
+                <a className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} href={hrefFor(pagePath, search, { page: page - 1 })}>
+                  {labels.previous}
+                </a>
+              ) : (
+                <span className={buttonVariants({ variant: 'outline', className: 'min-h-11 pointer-events-none opacity-50' })} aria-disabled="true">
+                  {labels.previous}
+                </span>
+              )}
+              <span role="status" className="text-sm">
+                {labels.pageOf.replace('{page}', String(page)).replace('{pages}', String(pageCount))}
+              </span>
+              {page < pageCount ? (
+                <a className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} href={hrefFor(pagePath, search, { page: page + 1 })}>
+                  {labels.next}
+                </a>
+              ) : (
+                <span className={buttonVariants({ variant: 'outline', className: 'min-h-11 pointer-events-none opacity-50' })} aria-disabled="true">
+                  {labels.next}
+                </span>
+              )}
+            </nav>
+          ) : null}
+        </>
+      )}
+      {createOpen ? (
+        <NewEngagementDialog workspaceId={workspaceId} labels={labels} onClose={() => setCreateOpen(false)} onCreated={() => { setSetupSaved(false); setCreateOpen(false); void router.invalidate() }} />
+      ) : null}
+    </div>
+  )
+}

@@ -1,5 +1,7 @@
 # DCS 165 Release Proof
 
+This repository is an isolated release and recovery proof. Do not deploy it or use production data.
+
 Generated from a verified release of the Go and TanStack application template.
 
 ## Run the local one-origin topology

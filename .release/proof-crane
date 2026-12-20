@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ${1-} == tag && ${2-} == ghcr.io/davidlondono/dcs-165-release-proof*@sha256:* && ${3-} == v0.1.0 ]]; then
+if [[ ${1-} == tag && ${2-} == ghcr.io/davidlondono/dcs-165-release-proof*@sha256:* && ${3-} == v0.1.1 ]]; then
     "$PROOF_REAL_CRANE" "$@"
     printf '%s\n' 'DCS-165 proof: interrupted after the first successful version tag.' >&2
     exit 86

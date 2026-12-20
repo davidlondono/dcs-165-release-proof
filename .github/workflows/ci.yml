@@ -30,3 +30,49 @@ jobs:
         run: |
           npm ci
           npm run build
+          node --test src/check-portable-output.test.mjs
+
+  native-frontend:
+    if: github.event_name == 'pull_request' && github.head_ref == 'dcs-165-fix-arm64'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            cpu: x86_64
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            cpu: aarch64
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke the frontend on native hardware
+        env:
+          EXPECTED_CPU: ${{ matrix.cpu }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_CPU"
+          docker build -f Dockerfile.frontend -t dcs165-proof-frontend .
+          test "$(docker run --rm --entrypoint node dcs165-proof-frontend -p 'process.arch')" = "$EXPECTED_ARCH"
+          docker run --rm \
+            -e PUBLIC_ORIGIN=http://127.0.0.1:3000 \
+            -e GO_UI_API_URL=http://127.0.0.1:1 \
+            -e GO_UI_SERVICE_TOKEN=proof-only-not-a-credential \
+            --entrypoint node dcs165-proof-frontend --input-type=module -e '
+              import { readdirSync } from "node:fs";
+              const asset = readdirSync("public/assets").find((name) => name.endsWith(".css"));
+              if (!asset) throw Error("missing built CSS");
+              await import("./server/index.mjs");
+              let response;
+              for (let i = 0; i < 1000 && !response; i++) {
+                try { response = await fetch(`http://127.0.0.1:3000/assets/${asset}`); }
+                catch { await new Promise(setImmediate); }
+              }
+              if (!response || response.status !== 200) process.exit(1);
+              console.log(`frontend asset HTTP ${response.status}`);
+              process.exit(0);
+            '
